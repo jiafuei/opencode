@@ -18,7 +18,10 @@ import { Spinner } from "./spinner"
 import { DialogWorkspaceFileChanges } from "./dialog-workspace-file-changes"
 import type { WorktreeListOutput } from "@opencode/client"
 import { useRoute } from "../context/route"
+import { useStorageOptional } from "../context/storage"
 import { DialogWorktreeName } from "./dialog-worktree-name"
+import { useDirectoryRecents } from "../prompt/directory-recents"
+import { projectSubpath, resolveWorktreeSubdirectory } from "../util/project"
 
 export type WorkspaceSelection =
   | { type: "directory"; directory: string; subdirectory: boolean }
@@ -42,6 +45,7 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
   const dimensions = useTerminalDimensions()
   const theme = useTheme().surface("dialog")
   const sessionData = useData()
+  const directoryRecents = useStorageOptional() ? useDirectoryRecents() : undefined
   const route = useRoute()
   const toast = useToast()
   const paths = useTuiPaths()
@@ -138,13 +142,18 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
     })
     if (roots.length === 0) return []
 
-    const subdirectories = sessionData.session
-      .list()
-      .filter(
-        (session) => session.projectID === props.projectID && session.subpath && ![".", "/"].includes(session.subpath),
-      )
-      .map((session) => session.location.directory)
-      .filter((directory) => currentRoot() || directory !== currentDirectory())
+    const activeDirectory = currentDirectory()
+    const subdirectories = [
+      ...sessionData.session
+        .list()
+        .filter(
+          (session) =>
+            session.projectID === props.projectID && session.subpath && ![".", "/"].includes(session.subpath),
+        )
+        .map((session) => session.location.directory),
+      ...(directoryRecents?.list(props.projectID).map((item) => item.directory) ?? []),
+      ...(activeDirectory ? [activeDirectory] : []),
+    ]
       .filter((directory) => !roots.some((root) => root.directory === directory))
       .filter((directory, index, directories) => directories.indexOf(directory) === index)
       .map((location) => ({
@@ -202,21 +211,35 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
   const current = createMemo(() => {
     if (directories.loading || loadedProject.loading) return
     const replacement = replacementCurrent()
-    if (replacement) return { type: "directory", directory: replacement, subdirectory: false } as const
+    if (replacement) {
+      return {
+        type: "directory",
+        directory: replacement,
+        subdirectory: Boolean(currentRoot() && replacement !== currentRoot()?.directory),
+      } as const
+    }
     return props.current
   })
 
   async function removedCurrent(current: boolean) {
     if (!current) return false
     const fallback = directoryData()?.findLast((item) => item.strategy === undefined)?.directory
-    if (fallback) setReplacementCurrent(fallback)
+    const activeDir = currentDirectory()
+    const activeRoot = currentRoot()
+    const sub = activeDir && activeRoot ? projectSubpath(activeRoot.directory, activeDir) : ""
+    const target = fallback && sub ? await resolveWorktreeSubdirectory(client.api, fallback, sub) : fallback
+    if (target) setReplacementCurrent(target)
     if (route.data.type === "session") {
       route.navigate({ type: "home" })
       dialog.clear()
       return true
     }
-    if (fallback) {
-      props.onCurrentChange?.({ type: "directory", directory: fallback, subdirectory: false })
+    if (target) {
+      props.onCurrentChange?.({
+        type: "directory",
+        directory: target,
+        subdirectory: Boolean(fallback && target && target !== fallback),
+      })
       return true
     }
     dialog.clear()
