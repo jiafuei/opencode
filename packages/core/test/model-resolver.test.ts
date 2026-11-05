@@ -13,7 +13,9 @@ import { Compatibility, ID, Info, Model, VariantID } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { Variant } from "@opencode/core/variant"
 import { ModelResolver } from "@opencode/core/model-resolver"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { AISDK } from "@opencode/core/aisdk"
+import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Npm } from "@opencode/util/npm"
 import { withEnv } from "./fixture/env"
 import { noIdentities } from "./fixture/identity"
@@ -498,7 +500,9 @@ describe("ModelResolver", () => {
       model: () => Effect.die("unused"),
     })
     const layer = ModelResolver.layer.pipe(
-      Layer.provide(Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk)),
+      Layer.provide(
+        Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk, LayerNode.compile(PluginHooks.node)),
+      ),
     )
 
     return withConfigEnv({}, () =>
@@ -572,6 +576,7 @@ describe("ModelResolver", () => {
             input.identities,
             Layer.mock(Npm.Service, { add: unused, which: unused }),
             input.aisdk ?? Layer.mock(AISDK.Service, { hook: { sdk: unused, language: unused }, model: unused }),
+            LayerNode.compile(PluginHooks.node),
           ),
         ),
       )
@@ -2091,6 +2096,7 @@ describe("ModelResolver", () => {
           }),
         ),
         Layer.provide(Layer.mock(Npm.Service, {})),
+        Layer.provide(LayerNode.compile(PluginHooks.node)),
       )
 
       const resolver = yield* ModelResolver.Service.pipe(Effect.provide(resolverLayer))

@@ -11,11 +11,13 @@ import { Generate } from "@opencode/core/generate"
 import { Integration } from "@opencode/core/integration"
 import { IntegrationConnection } from "@opencode/core/integration/connection"
 import { ModelResolver } from "@opencode/core/model-resolver"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { ID, Info, Model, Ref, VariantID } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { Variant } from "@opencode/core/variant"
 import { Money } from "@opencode/schema/money"
+import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Npm } from "@opencode/util/npm"
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -78,7 +80,9 @@ const aisdk = Layer.mock(AISDK.Service, {
 const client = TestLLM.layer({ fallback: TestLLM.text("OK", "generate") })
 
 const resolver = ModelResolver.layer.pipe(
-  Layer.provide(Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk)),
+  Layer.provide(
+    Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk, LayerNode.compile(PluginHooks.node)),
+  ),
 )
 const aiHttp = (http: Layer.Layer<HttpClient.HttpClient>) =>
   Layer.effect(AIHttpClient, Effect.service(HttpClient.HttpClient)).pipe(Layer.provide(http))
@@ -516,7 +520,17 @@ describe("image and decision generation", () => {
     ),
   )
   const mediaResolver = ModelResolver.layer.pipe(
-    Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, noIdentities, npm, aisdk)),
+    Layer.provide(
+      Layer.mergeAll(
+        mediaProviders,
+        mediaModels,
+        mediaIntegrations,
+        noIdentities,
+        npm,
+        aisdk,
+        LayerNode.compile(PluginHooks.node),
+      ),
+    ),
   )
   const mediaIt = testEffect(
     Generate.layer.pipe(
@@ -941,7 +955,7 @@ describe("queued image retry safety", () => {
       ),
     )
     const resolver = ModelResolver.layer.pipe(
-      Layer.provide(Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk)),
+      Layer.provide(Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk, LayerNode.compile(PluginHooks.node))),
     )
     return Generate.layer.pipe(
       Layer.provide(Layer.mergeAll(App.layer(), resolver, AI.layer.pipe(Layer.provide(http)), models, aiHttp(http))),
@@ -1078,7 +1092,7 @@ describe("queued transcription retry safety", () => {
             Effect.succeed(assemblyai({ apiKey: "assemblyai-key" }).transcription(ref.id)),
         })
       : ModelResolver.layer.pipe(
-          Layer.provide(Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk)),
+          Layer.provide(Layer.mergeAll(providers, models, integrations, noIdentities, npm, aisdk, LayerNode.compile(PluginHooks.node))),
         )
     return Generate.layer.pipe(
       Layer.provide(Layer.mergeAll(App.layer(), resolver, AI.layer.pipe(Layer.provide(http)), models, aiHttp(http))),

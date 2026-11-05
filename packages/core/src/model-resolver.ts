@@ -22,6 +22,7 @@ import { Capabilities, Compatibility, ID, Info, Model, Ref, VariantID } from "./
 import type { RuntimeInfo } from "./model.js"
 import { Npm } from "@opencode/util/npm"
 import { isRecord } from "@opencode/util/record"
+import { PluginHooks } from "./plugin/hooks.js"
 import { Provider } from "./provider.js"
 import { ProviderPackages } from "./provider-packages.js"
 
@@ -206,6 +207,8 @@ export const withVariant = (
 export interface Dependencies {
   readonly loadPackage?: (specifier: string) => Effect.Effect<Provider.Package, Provider.LoadError>
   readonly loadAISDK?: (model: RuntimeInfo) => Effect.Effect<LanguageModel, AISDK.InitError>
+  /** A plugin provides native compaction for the model's provider. */
+  readonly pluginCompaction?: boolean
 }
 
 export const fromCatalogModel = (
@@ -226,6 +229,7 @@ export const fromCatalogModel = (
       // Reject provider compaction policies up front so the misconfiguration surfaces before any step runs.
       if (
         model.settings?.compaction?.type !== "native" ||
+        dependencies?.pluginCompaction ||
         ai.canCompact(resolved, { mechanism: "trigger" }) ||
         ai.canCompact(resolved)
       )
@@ -586,6 +590,7 @@ export const layer = Layer.effect(
     const identities = yield* Identity.Service
     const npm = yield* Npm.Service
     const aisdk = yield* AISDK.Service
+    const hooks = yield* PluginHooks.Service
     const dependencies: Dependencies = {
       loadPackage: (specifier) => Provider.loadPackage(specifier, npm),
       loadAISDK: (model) => aisdk.model(model),
@@ -644,7 +649,10 @@ export const layer = Layer.effect(
       const model = yield* fromCatalogModel(
         keyless ? { ...runtimeInfo, settings: { ...runtimeInfo.settings, apiKey: false } } : runtimeInfo,
         credential,
-        dependencies,
+        {
+          ...dependencies,
+          pluginCompaction: yield* hooks.has("session", "experimental.compaction.native", selected.providerID),
+        },
       )
       return {
         model,
@@ -736,5 +744,5 @@ function usesAPIKeyAuth(packageName: string | undefined) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Provider.node, Model.node, Integration.node, Identity.node, Npm.node, AISDK.node],
+  deps: [Provider.node, Model.node, Integration.node, Identity.node, Npm.node, AISDK.node, PluginHooks.node],
 })

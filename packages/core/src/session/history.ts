@@ -27,9 +27,10 @@ const decodePartSync = Schema.decodeUnknownSync(SessionMessage.AssistantContent)
 export const encodePart = Schema.encodeSync(SessionMessage.AssistantContent)
 
 /**
- * Which completed compactions bound a history read. Local summaries always do. Native
- * windows do for model-neutral readers (`latest`), never for the original transcript
- * (`local`), and only when the target model and its credential can replay them.
+ * Which completed compactions bound a history read. Local summaries and model-neutral native
+ * windows (`native.neutral`) always do. Other native windows do for model-neutral readers
+ * (`latest`), never for the original transcript (`local`), and only when the target model and
+ * its credential can replay them.
  */
 export type Boundary = "latest" | "local" | { readonly ref: Model.Ref; readonly credentialID?: Credential.ID }
 
@@ -79,15 +80,17 @@ function renameMetadata(value: Record<string, unknown>) {
   return "native" in rest ? rest : { ...rest, native: providerMetadata }
 }
 
-// Like other native data, a window only replays on the model that made it. One that no longer decodes, for example
-// a malformed one from a compaction hook, is skipped the same way instead of failing the session.
+// Like other native data, a window only replays on the model that made it, unless a plugin made it of plain messages.
+// One that no longer decodes, for example a malformed one from a compaction hook, is skipped the same way instead of
+// failing the session.
 const replayable = (message: SessionMessage.Info, boundary: Boundary) =>
   !isNativeCompaction(message) ||
   boundary === "latest" ||
-  (boundary !== "local" &&
-    message.model?.providerID === boundary.ref.providerID &&
-    message.model.id === boundary.ref.id &&
-    sameCredential(message.credentialID, boundary.credentialID) &&
+  ((message.native.neutral === true ||
+    (boundary !== "local" &&
+      message.model?.providerID === boundary.ref.providerID &&
+      message.model.id === boundary.ref.id &&
+      sameCredential(message.credentialID, boundary.credentialID))) &&
     decodesWindow(message.native.messages))
 
 const latestCompaction = Effect.fnUntraced(function* (
@@ -110,6 +113,7 @@ const latestCompaction = Effect.fnUntraced(function* (
           : or(
               // Rows written before v2.1 hold the window in `providerContext`.
               sql`coalesce(json_extract(${SessionMessageTable.data}, '$.native.messages'), json_extract(${SessionMessageTable.data}, '$.providerContext')) is null`,
+              sql`json_extract(${SessionMessageTable.data}, '$.native.neutral') = 1`,
               boundary === "local"
                 ? undefined
                 : and(
