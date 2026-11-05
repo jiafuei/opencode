@@ -1091,6 +1091,7 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
             files: input.payload.files,
             agents: input.payload.agents,
             skills: input.payload.skills,
+            format: input.payload.format,
             time,
           })
         if (input.type === "synthetic")
