@@ -1,4 +1,5 @@
-import { containsDirectory, sameDirectory } from "@opencode/util/path"
+import { comparablePath, containsDirectory, getFilename, sameDirectory } from "@opencode/util/path"
+import { displayName } from "@opencode/ui/project-avatar"
 import type { WorkspaceDefaultDestination, WorkspaceLastUsed } from "@/settings/model"
 import type { SessionInfo, WorktreeDirectory } from "@opencode/client/promise"
 
@@ -10,7 +11,11 @@ type WorkspaceProject = {
 }
 
 export function workspaceDirectories(project: WorkspaceProject) {
-  return (project.sandboxes ?? []).filter((directory) => !sameDirectory(project.worktree, directory))
+  return [...(project.sandboxes ?? []), ...(project.worktrees ?? []).map((item) => item.directory)].filter(
+    (directory, index, items) =>
+      !sameDirectory(project.worktree, directory) &&
+      items.findIndex((item) => sameDirectory(item, directory)) === index,
+  )
 }
 
 /** Every non-root directory a new session can run in, from the server inventory and the project's cached lists. */
@@ -98,7 +103,71 @@ export function isWorkspaceDirectory(project: WorkspaceProject | undefined, dire
 export function isProjectDirectory(project: WorkspaceProject | undefined, directory: string) {
   if (!project || project.id === "global") return false
 
-  return [project.worktree, ...(project.sandboxes ?? [])].some((root) => containsDirectory(root, directory))
+  return [project.worktree, ...workspaceDirectories(project)].some((root) => containsDirectory(root, directory))
+}
+
+/** `directory` is below the root of the project's main checkout and outside its worktrees, e.g. a monorepo package. */
+export function isProjectSubdirectory(project: WorkspaceProject, directory: string) {
+  return (
+    containsDirectory(project.worktree, directory) &&
+    !sameDirectory(project.worktree, directory) &&
+    !workspaceDirectories(project).some((workspace) => containsDirectory(workspace, directory))
+  )
+}
+
+/** The path of `directory` below `root`, e.g. "/packages/app"; empty outside it. */
+export function projectSubdirectory(root: string, directory: string) {
+  if (!containsDirectory(root, directory) || sameDirectory(root, directory)) return ""
+
+  const normRoot = comparablePath(root)
+  const normDir = comparablePath(directory)
+
+  return normRoot.endsWith("/") ? normDir.slice(normRoot.length - 1) : normDir.slice(normRoot.length)
+}
+
+export function joinSubdirectory(root: string, subdirectory: string): string {
+  if (!subdirectory) return root
+
+  const base = comparablePath(root)
+  const suffix = subdirectory.startsWith("/") ? subdirectory : `/${subdirectory}`
+
+  return (base.endsWith("/") ? base.slice(0, -1) : base) + suffix
+}
+
+export function canonicalSubdirectory(project: WorkspaceProject, directory: string): string | undefined {
+  if (isProjectSubdirectory(project, directory)) return comparablePath(directory)
+
+  const wt = workspaceDirectories(project).find((item) => containsDirectory(item, directory))
+  const sub = wt ? projectSubdirectory(wt, directory) : ""
+
+  return sub ? joinSubdirectory(project.worktree, sub) : undefined
+}
+
+/**
+ * A location below its checkout's root is named after its folder and the project, e.g. "app · opencode". A session
+ * passes its `subpath`, which the server knows; a draft has only its path, which matches a worktree nested in the
+ * project only once the worktree inventory has loaded.
+ */
+export function sessionLocationName(
+  project: (WorkspaceProject & { name?: string }) | undefined,
+  directory: string | undefined,
+  subpath?: string,
+): string {
+  const name = displayName(project ?? { worktree: directory ?? "" })
+
+  if (!project || !directory) return name
+  const root = workspaceDirectories(project).find((item) => containsDirectory(item, directory)) ?? project.worktree
+  const nested =
+    subpath === undefined ? containsDirectory(root, directory) && !sameDirectory(root, directory) : subpath !== ""
+
+  return nested ? `${getFilename(directory)} · ${name}` : name
+}
+
+/** Project list entries for a subdirectory are named after its folder and the project, e.g. "app · opencode". */
+export function projectEntryName(project: { name?: string; worktree: string; directory?: string }) {
+  if (!project.directory) return displayName(project)
+
+  return `${getFilename(project.directory)} · ${displayName(project)}`
 }
 
 export function isWorkspaceSelection(project: WorkspaceProject | undefined, selection: string) {

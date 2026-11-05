@@ -37,7 +37,7 @@ import { useProjectNavigation } from "@/shell/project-navigation"
 import { tabKey, useTabs } from "@/shell/tabs/tabs"
 import { useSettingsSurface } from "@/settings/surface"
 import { pathKey } from "@/workspaces/path-key"
-import { isProjectDirectory, workspaceDirectories } from "@/workspaces/paths"
+import { canonicalSubdirectory, isProjectDirectory, sessionLocationName, workspaceDirectories } from "@/workspaces/paths"
 import { sessionHref } from "@/shell/routes/session"
 import { showToast } from "@/shell/notifications/toast"
 import { sessionTitle } from "./title"
@@ -138,19 +138,35 @@ export function SessionLocation(props: {
     displayName(project() ?? { worktree: props.directory ?? props.project?.worktree ?? "" }),
   )
 
-  const worktree = createMemo(() => {
+  const worktreeRoot = createMemo(() => {
     const current = project()
     const directory = props.directory
 
     if (!current || !directory) return
-    const root = workspaceDirectories(current).find((item) => containsDirectory(item, directory))
+
+    return workspaceDirectories(current).find((item) => containsDirectory(item, directory))
+  })
+
+  const worktree = createMemo(() => {
+    const root = worktreeRoot()
 
     return root ? getFilename(root) : undefined
   })
 
+  // A session below its checkout's root (e.g. a monorepo package) is named after that folder, like its Home entry.
+  const locationName = createMemo(() => {
+    const directory = props.directory
+    const root = worktreeRoot() ?? project()?.worktree
+
+    if (!directory || !root || sameDirectory(root, directory) || !containsDirectory(root, directory))
+      return projectName()
+
+    return getFilename(directory)
+  })
+
   const git = () => !!project()?.vcs
 
-  const label = createMemo(() => [projectName(), worktree()].filter(Boolean).join(" / "))
+  const label = createMemo(() => [locationName(), worktree()].filter(Boolean).join(" / "))
 
   const branch = () =>
     props.directory ? server.ctx.data.location.vcs.info({ directory: props.directory })?.branch.current : undefined
@@ -207,15 +223,24 @@ export function SessionLocation(props: {
     )
   }
 
+  const targetDirectory = createMemo(() => {
+    const current = project()
+
+    if (current && props.directory) return canonicalSubdirectory(current, props.directory) ?? current.worktree
+
+    return current?.worktree
+  })
+
   const openProject = () => {
     const current = project()
 
     if (!current) return
+    const target = targetDirectory() ?? current.worktree
 
-    if (projectNavigation()) return browse({ server: server.key, directory: current.worktree })
+    if (projectNavigation()) return browse({ server: server.key, directory: target })
 
-    server.ctx.projects.touch(current.worktree)
-    layout.home.setSelection({ server: server.key, directory: current.worktree })
+    server.ctx.projects.touch(target, current.worktree)
+    layout.home.setSelection({ server: server.key, directory: target })
     navigate("/")
   }
 
@@ -258,7 +283,7 @@ export function SessionLocation(props: {
               )}
             />
             <bdi dir="auto" data-slot="session-location-project" class="session-location-label min-w-0 truncate">
-              {projectName()}
+              {locationName()}
             </bdi>
             <Show when={!props.compact && worktree()}>
               {(name) => (
@@ -280,7 +305,7 @@ export function SessionLocation(props: {
           <Menu.Content
             data-slot="session-location-card"
             class="w-[320px] max-w-[calc(100vw-16px)]"
-            aria-label={projectName()}
+            aria-label={sessionLocationName(project(), props.directory)}
           >
             <Menu.Item class="min-w-0" disabled={!project()} onSelect={openProject}>
               <ProjectAvatar
@@ -294,7 +319,7 @@ export function SessionLocation(props: {
                 )}
               />
               <bdi dir="auto" class="min-w-0 truncate font-[530]">
-                {projectName()}
+                {sessionLocationName(project(), props.directory)}
               </bdi>
             </Menu.Item>
             <Show when={worktree() || git()}>

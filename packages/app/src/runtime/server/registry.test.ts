@@ -19,6 +19,9 @@ function serverSchema() {
     hidden: {},
     lastProjectID: {},
     usedProjectIDs: {},
+    usedSubdirectories: {},
+    lastProjectDirectory: {},
+    hiddenRoots: {},
     hostnames: {},
     projects: {},
   })

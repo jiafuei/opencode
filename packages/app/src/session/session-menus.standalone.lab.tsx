@@ -258,7 +258,7 @@ function HomeRowLab(props: { session: SessionInfo }) {
   const records = createMemo(() =>
     buildHomeSessionRecords({
       sessions: () => [props.session],
-      projectDirectories: () => undefined,
+      projectScope: () => undefined,
       projects: () => projects,
     }),
   )

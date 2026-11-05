@@ -22,7 +22,7 @@ import { useStorage } from "../context/storage"
 import { useConfig, useNewDesigns } from "../config"
 import { parseSessionID } from "@opencode/util/session-mention"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
-import { projectName } from "../util/project"
+import { projectLocationName, projectSubpath } from "../util/project"
 import { useLocation } from "../context/location"
 
 export function DialogSessionList() {
@@ -105,13 +105,16 @@ export function DialogSessionList() {
       if (exact) return [exact]
     }
     const current = data.location.info(pickerLocation())
+    const currentSub = current ? projectSubpath(current.project.directory, current.directory) : ""
     const sessions = data.session
       .list()
       .filter(
         (session) =>
           session.time.archived === undefined &&
           (allProjects() ||
-            (session.projectID === current?.project.id && session.location.directory === current.directory)),
+            (current?.project.id === Project.ID.global
+              ? session.location.directory === current.directory
+              : session.projectID === current?.project.id && (session.subpath ?? "") === currentSub)),
       )
     if (!query) return sessions
     return sessions.filter(
@@ -157,7 +160,8 @@ export function DialogSessionList() {
     const current = data.location.info(pickerLocation())
     if (!current) return ""
     const project = data.project.get(current.project.id)
-    return projectName(project) ?? ""
+    const sub = projectSubpath(current.project.directory, current.directory)
+    return projectLocationName(project, current.directory, sub) ?? ""
   })
 
   const options = createMemo(() => {
@@ -178,9 +182,15 @@ export function DialogSessionList() {
       const project = data.project.get(session.projectID)
       const root = session.subpath ? path.resolve(directory, ...session.subpath.split("/").map(() => "..")) : directory
       const relative = path.relative(project?.canonical ?? root, root)
-      const footer =
-        relative.startsWith("..") || path.isAbsolute(relative)
-          ? Locale.truncate(path.basename(relative), 25)
+      const worktreeLabel =
+        relative.startsWith("..") || path.isAbsolute(relative) ? path.basename(relative) : undefined
+      const footer = allProjects()
+        ? Locale.truncate(
+            [projectLocationName(project, directory, session.subpath ?? ""), worktreeLabel].filter(Boolean).join(" / "),
+            30,
+          )
+        : worktreeLabel
+          ? Locale.truncate(worktreeLabel, 25)
           : undefined
       const slot = sessionTabs.enabled() ? undefined : slotByID.get(session.id)
       const deleting = toDelete() === session.id

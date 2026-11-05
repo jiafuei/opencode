@@ -1,9 +1,11 @@
 import { createSimpleContext } from "@opencode/ui/context"
+import { comparablePath } from "@opencode/util/path"
 import { useLanguage } from "@/runtime/i18n/language"
 import { batch, createMemo } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerScope } from "@/runtime/server/scope"
+import { pathKey } from "@/workspaces/path-key"
 import { sameLoopbackServer } from "./loopback"
 import type { PluginServerStatus } from "./plugin-machine"
 import { ServerHttp, ServerHttpBase, ServerKey, ServerState } from "./persistence"
@@ -46,6 +48,8 @@ export function createServerProjects(input: {
   setStore: SetStoreFunction<StoredState>
 }) {
   const used = () => input.store.usedProjectIDs[input.scope()] ?? []
+  const subdirectories = () => input.store.usedSubdirectories[input.scope()] ?? []
+  const hiddenRoots = () => input.store.hiddenRoots[input.scope()] ?? []
 
   const use = (projectIDs: string[]) => {
     const current = used()
@@ -58,6 +62,13 @@ export function createServerProjects(input: {
     last() {
       return input.store.lastProjectID[input.scope()]
     },
+    // The entry a new session starts in. It may point at a hidden entry; readers only match it against listed ones.
+    lastDirectory() {
+      return input.store.lastProjectDirectory[input.scope()]
+    },
+    setLastDirectory(directory: string) {
+      input.setStore("lastProjectDirectory", input.scope(), comparablePath(directory))
+    },
     touch(projectID: string) {
       batch(() => {
         input.setStore("lastProjectID", input.scope(), projectID)
@@ -66,6 +77,36 @@ export function createServerProjects(input: {
     },
     used,
     use,
+    subdirectories,
+    useSubdirectory(directory: string) {
+      const normalized = comparablePath(directory)
+      const key = pathKey(normalized)
+
+      if (subdirectories().some((item) => pathKey(item) === key)) return
+      input.setStore("usedSubdirectories", input.scope(), [...subdirectories(), normalized])
+    },
+    hideSubdirectories(directories: string[]) {
+      const keys = new Set(directories.map(pathKey))
+
+      input.setStore(
+        "usedSubdirectories",
+        input.scope(),
+        subdirectories().filter((directory) => !keys.has(pathKey(directory))),
+      )
+    },
+    hiddenRoots,
+    hideRoot(key: string) {
+      if (hiddenRoots().includes(key)) return
+      input.setStore("hiddenRoots", input.scope(), [...hiddenRoots(), key])
+    },
+    showRoot(key: string) {
+      if (!hiddenRoots().includes(key)) return
+      input.setStore(
+        "hiddenRoots",
+        input.scope(),
+        hiddenRoots().filter((item) => item !== key),
+      )
+    },
     hide(projectIDs: string[]) {
       input.setStore(
         "usedProjectIDs",
@@ -227,7 +268,17 @@ export const { use: useServers, provider: ServersProvider } = createSimpleContex
         previousKey: "server.v3",
       },
       ServerState,
-      { list: [], hidden: {}, lastProjectID: {}, usedProjectIDs: {}, hostnames: {}, projects: {} },
+      {
+        list: [],
+        hidden: {},
+        lastProjectID: {},
+        usedProjectIDs: {},
+        usedSubdirectories: {},
+        lastProjectDirectory: {},
+        hiddenRoots: {},
+        hostnames: {},
+        projects: {},
+      },
     )
 
     const language = useLanguage()

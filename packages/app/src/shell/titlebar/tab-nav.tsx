@@ -10,8 +10,9 @@ import { Menu } from "@opencode/ui/menu"
 import { useServerCtx } from "@/runtime/server/runtime"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
-import { displayName, ProjectAvatar } from "@opencode/ui/project-avatar"
+import { ProjectAvatar } from "@opencode/ui/project-avatar"
 import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
+import { sessionLocationName } from "@/workspaces/paths"
 import type { SessionInfo } from "@opencode/client/promise"
 import { showToast } from "@/shell/notifications/toast"
 import { createSessionExporter } from "@/session/commands/export-session"
@@ -191,7 +192,7 @@ export function TabNavItem(
 
     if (!session) return
 
-    return displayName(project() ?? { worktree: session.location.directory })
+    return sessionLocationName(project(), session.location.directory, session.subpath ?? "")
   })
 
   const previewPath = createMemo(() => {

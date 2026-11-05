@@ -39,7 +39,13 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { sessionLabel, sessionTitle } from "@/session/title"
 import { showToast } from "@/shell/notifications/toast"
 import { archiveHomeSession } from "./archive"
-import { homeSessionsQuery, lookupHomeSession, projectSessionDirectories, projectSessionsQuery } from "./queries"
+import {
+  homeSessionsQuery,
+  lookupHomeSession,
+  projectSessionScope,
+  projectSessionsQuery,
+  type ProjectSessionScope,
+} from "./queries"
 import {
   HOME_SESSIONS_STALE_MS,
   INITIAL_HOME_SESSIONS_LOAD_STATE,
@@ -52,7 +58,7 @@ import {
   type HomeSessionsTimer,
 } from "./load-machine"
 import type { HomeController } from "../model"
-import { buildHomeSessionRecords, homeProjectForSession, homeSessionLocation, type HomeSessionRecord } from "./records"
+import { buildHomeSessionRecords, homeSessionLocation, type HomeSessionRecord } from "./records"
 
 export type { HomeSessionRecord } from "./records"
 
@@ -72,13 +78,13 @@ export function createHomeSessionsController(home: HomeController) {
   const queryClient = useQueryClient()
   const global = useGlobal()
 
-  const projectDirectories = createMemo(() => {
+  const projectScope = createMemo((): ProjectSessionScope | undefined => {
     const selected = home.selection.value().directory
 
     if (!selected) return
     const project = home.project.selected()
 
-    return project ? projectSessionDirectories(project) : [selected]
+    return project ? projectSessionScope(project) : { directories: [selected] }
   })
 
   const [load, setLoad] = createSignal(INITIAL_HOME_SESSIONS_LOAD_STATE)
@@ -229,7 +235,7 @@ export function createHomeSessionsController(home: HomeController) {
   })
 
   const scoped = useQuery(() =>
-    projectSessionsQuery(home.server.focused(), home.server.focusedContext(), projectDirectories()),
+    projectSessionsQuery(home.server.focused(), home.server.focusedContext(), projectScope()),
   )
 
   const indexedSessions = createMemo(() => {
@@ -255,7 +261,7 @@ export function createHomeSessionsController(home: HomeController) {
   const recordsFor = (sessions: () => SessionInfo[]) =>
     buildHomeSessionRecords({
       sessions,
-      projectDirectories,
+      projectScope,
       projects: home.project.list,
       resolveProject: (session) => home.server.focusedContext()?.projects.forSession(session),
     })
@@ -482,7 +488,7 @@ export function createHomeSessionsController(home: HomeController) {
       retry: () => dispatchLoad({ type: "retry" }),
       searchRecords,
       /** The selected project's directories, which scope the server's title search; none searches the whole server. */
-      searchDirectories: projectDirectories,
+      searchDirectories: () => projectScope()?.directories,
     },
     platform: {
       desktop: platform.platform === "desktop",
@@ -505,19 +511,17 @@ export function createHomeSessionsController(home: HomeController) {
 
         return buildHomeSessionRecords({
           sessions: () => [result],
-          projectDirectories,
+          projectScope,
           projects: home.project.list,
           resolveProject: ctx.projects.forSession,
         })[0]
       },
       create: home.project.openNewSession,
       open: (session: SessionInfo, options?: OpenSessionOptions) => {
-        const project = homeProjectForSession(session, home.project.list())
         const conn = home.server.focused()
 
         if (!conn) return
         const connKey = ServerConnection.key(conn)
-        const directory = project?.worktree ?? session.location.directory
         const ctx = home.server.focusedContext()
 
         if (!ctx) return
@@ -532,7 +536,8 @@ export function createHomeSessionsController(home: HomeController) {
           // Keep the canonical record's server times: the list row may carry a local send bump.
           ctx.data.session.remember(ctx.data.session.get(session.id) ?? session)
 
-          if (!options?.background) ctx.projects.touch(directory)
+          if (!options?.background)
+            ctx.projects.touch(session.location.directory, ctx.projects.forSession(session)?.worktree)
         })
       },
       archive: async (session: SessionInfo) => {

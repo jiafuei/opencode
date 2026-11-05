@@ -24,6 +24,7 @@ import {
 import type { useNewSessionLocationDialog } from "@/new-session/location/dialog"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useWorkspaceLocation } from "@/workspaces/location"
+import { joinSubdirectory, projectEntryName } from "@/workspaces/paths"
 import { createProviderTip, ProviderTip } from "@/providers/connect/tip"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/new-session/layout"
 import { Persist, persisted } from "@/runtime/persistence/storage"
@@ -248,7 +249,10 @@ function NewSessionLocation(props: {
 
     if (selection === "create") return
 
-    return selection === "main" ? props.workspace.project.root() : selection
+    return joinSubdirectory(
+      selection === "main" ? props.workspace.project.root() : selection,
+      props.workspace.project.subdirectory(),
+    )
   }
 
   createComputed(() =>
@@ -301,7 +305,7 @@ function NewSessionLocation(props: {
                 variant={getProjectAvatarVariant(props.project.icon?.color)}
                 generated={getProjectAvatarGenerated(props.project)}
               />
-              <span class="min-w-0 truncate">{displayName(props.project)}</span>
+              <span class="min-w-0 truncate">{projectEntryName(props.project)}</span>
               <Icon name="chevron-down" class="shrink-0 text-v2-icon-icon-muted" />
             </button>
           </Tooltip>

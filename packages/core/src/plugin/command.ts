@@ -39,7 +39,7 @@ export const Plugin = define({
               .prompt({
                 ...input.prompt,
                 sessionID: input.sessionID,
-                text: append(template.replace("${path}", location.project.directory), input.prompt.text),
+                text: append(template.replace("${path}", location.directory), input.prompt.text),
                 delivery: input.delivery,
               })
               .pipe(Effect.asVoid),

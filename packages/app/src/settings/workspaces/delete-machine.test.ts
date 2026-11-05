@@ -52,6 +52,7 @@ const inspect = (attempt: number, item: WorkspaceTarget, active?: string): Works
   type: "inspect.run",
   attempt,
   directory: item.directory,
+  projectID: item.projectID,
   projectWorktree: item.projectWorktree,
   active,
   timeoutMs: WORKSPACE_INSPECT_TIMEOUT_MS,

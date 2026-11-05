@@ -115,6 +115,9 @@ import { PanelProvider, usePanel } from "./context/panel"
 import { MediaHost, MediaProvider } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
+import { Project } from "@opencode/schema/project"
+import { useDirectoryRecents } from "./prompt/directory-recents"
+import { projectSubpath } from "./util/project"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
 
@@ -519,6 +522,7 @@ function App() {
   const { mode, supports, setMode, locked, lock, unlock, afterPaint } = useThemes()
   const data = useData()
   const location = useLocation()
+  const directoryRecents = useDirectoryRecents()
   const exit = useExit()
   const promptRef = usePromptRef()
   const plugins = usePlugin()
@@ -577,12 +581,18 @@ function App() {
     },
   })
   const [openSessions, setOpenSessions] = createSignal<SessionInfo[]>([])
+  createEffect(() => {
+    const current = location.current
+    if (!current || current.project.id === Project.ID.global || current.project.canonical === "/") return
+    const sub = projectSubpath(current.project.directory, current.directory)
+    if (sub) directoryRecents.touch(current.project.id, path.join(current.project.canonical, sub))
+  })
   // Toast once when an MCP server enters a failed or needs-auth state so the user knows to act,
   // without having to open the status panel. Tracking the last alerted status avoids re-toasting
   // the same problem on every refresh while still re-alerting if the state changes.
   const mcpAlerted: Record<string, string> = {}
   createEffect(() => {
-    for (const server of data.location.mcp.server.list() ?? []) {
+    for (const server of data.location.mcp.server.list(location.ref) ?? []) {
       const status = server.status
       if (status.status !== "failed" && status.status !== "needs_auth") {
         delete mcpAlerted[server.name]
@@ -808,7 +818,7 @@ function App() {
           const current =
             route.data.type === "session"
               ? (data.session.get(route.data.sessionID)?.location ?? location.ref)
-              : undefined
+              : location.ref
           route.navigate({
             type: "home",
             location: newSessionLocation(
@@ -834,7 +844,7 @@ function App() {
           const current =
             route.data.type === "session"
               ? (data.session.get(route.data.sessionID)?.location ?? location.ref)
-              : undefined
+              : location.ref
           sessionTabs.close()
           route.navigate({
             type: "home",

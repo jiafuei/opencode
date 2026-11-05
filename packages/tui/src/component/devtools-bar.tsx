@@ -199,10 +199,10 @@ export function DevToolsBar() {
           mcp: {
             servers: sessionLocation
               ? (data.location.mcp.server.list(sessionLocation) ?? [])
-              : (data.location.mcp.server.list() ?? []),
+              : (data.location.mcp.server.list(location.ref) ?? []),
             resources: sessionLocation
               ? (data.location.mcp.resource.list(sessionLocation) ?? [])
-              : (data.location.mcp.resource.list() ?? []),
+              : (data.location.mcp.resource.list(location.ref) ?? []),
           },
           plugins: {
             ready: plugins.ready(),

@@ -44,9 +44,10 @@ import { formatServerError } from "./errors"
 import { useSettings } from "@/settings/model"
 import { timelinePreset } from "@opencode/session-ui/timeline/detail"
 import type { SessionInfo } from "@opencode/client/promise"
+import { comparablePath } from "@opencode/util/path"
 import { projectForSession } from "@/shell/layout/helpers"
-import { isProjectDirectory } from "@/workspaces/paths"
-import type { Project } from "@/runtime/server/types"
+import { canonicalSubdirectory, isProjectDirectory } from "@/workspaces/paths"
+import type { Project, ProjectEntry } from "@/runtime/server/types"
 
 export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext({
   name: "Global",
@@ -321,6 +322,29 @@ function createServerController(
     )
   }
 
+  // Used projects, each followed by the subdirectories this client opened in it. A subdirectory entry is its project
+  // with the `directory` it opens.
+  const entries = createMemo(() => {
+    const hidden = new Set(projects.hiddenRoots())
+
+    const subdirectories = projects.subdirectories().map((directory) => ({
+      directory,
+      owner: pathKey(forDirectory(directory)?.worktree ?? ""),
+    }))
+
+    return used().flatMap((project): ProjectEntry[] => {
+      const key = pathKey(project.worktree)
+
+      return [
+        ...(hidden.has(key) ? [] : [project]),
+        ...subdirectories
+          .filter((item) => item.owner === key)
+          .map((item) => ({ ...project, directory: item.directory }))
+          .toSorted((a, b) => a.directory.localeCompare(b.directory)),
+      ]
+    })
+  })
+
   // Older builds kept opened directories locally; once the server's list loads they become used project IDs.
   createEffect(() => {
     const legacy = projects.legacy()
@@ -334,11 +358,36 @@ function createServerController(
   function add(directory: string) {
     return sdk.api.location
       .get({ location: { directory } })
-      .then(async (location) => {
+      .then(async (location): Promise<ProjectEntry | undefined> => {
         await sync.project.refresh()
-        projects.touch(location.project.id)
+        const resolved = comparablePath(location.directory)
+        const project = list().find((project) => project.id === location.project.id)
 
-        return list().find((project) => project.id === location.project.id)
+        if (!project) {
+          projects.touch(location.project.id)
+
+          return undefined
+        }
+
+        const sub = canonicalSubdirectory(project, resolved)
+
+        if (sub) {
+          batch(() => {
+            projects.touch(location.project.id)
+            projects.useSubdirectory(sub)
+            projects.setLastDirectory(sub)
+          })
+
+          return { ...project, directory: sub }
+        }
+
+        batch(() => {
+          projects.touch(location.project.id)
+          projects.showRoot(pathKey(project.worktree))
+          projects.setLastDirectory(project.worktree)
+        })
+
+        return project
       })
       .catch((error) => {
         showToast({
@@ -362,20 +411,82 @@ function createServerController(
       list,
       unique,
       used,
+      entries,
       add,
       forDirectory,
       forSession: (session: SessionInfo): Project | undefined => projectForSession(session, list()),
-      last: () => list().find((project) => project.id === projects.last()),
-      // Marks the project of a directory as used from this client, and as the last one.
-      touch(directory: string) {
-        const id = forDirectory(directory)?.id
+      last: (): ProjectEntry | undefined => {
+        // Only listed entries qualify, so a hidden project or root is never the default.
+        const lastDir = projects.lastDirectory()
+        const fallback = entries().find((entry) => !entry.directory && entry.id === projects.last())
 
-        if (id) projects.touch(id)
+        if (!lastDir) return fallback
+
+        return entries().find((entry) => pathKey(entry.directory ?? entry.worktree) === pathKey(lastDir)) ?? fallback
       },
-      // Removes a project from this client's used projects until it is used again; the server keeps it.
-      hide(project: Pick<Project, "worktree">) {
+      // Marks the project of a directory as used from this client, and as the last one. A subdirectory of its main
+      // checkout becomes an entry of its own. `root` is the owning project's worktree when the caller knows it, as
+      // for a session: the path alone can resolve to an enclosing project instead.
+      touch(directory: string, root?: string) {
+        const project =
+          (root === undefined ? undefined : list().find((item) => pathKey(item.worktree) === pathKey(root))) ??
+          forDirectory(directory)
+
+        if (!project) return
+        const sub = canonicalSubdirectory(project, directory)
+        batch(() => {
+          projects.touch(project.id)
+
+          if (sub) {
+            projects.useSubdirectory(sub)
+            projects.setLastDirectory(sub)
+
+            return
+          }
+
+          projects.showRoot(pathKey(project.worktree))
+          projects.setLastDirectory(project.worktree)
+        })
+      },
+      // Removes a project, with its subdirectory entries, from this client's used projects until it is used again; the
+      // server keeps it. A subdirectory entry removes only itself.
+      hide(project: Pick<Project, "worktree"> & { directory?: string }) {
         const key = pathKey(project.worktree)
-        projects.hide(list().flatMap((item) => (pathKey(item.worktree) === key ? [item.id] : [])))
+        const idsForRoot = () => list().flatMap((item) => (pathKey(item.worktree) === key ? [item.id] : []))
+
+        const remainingSubdirectories = (excluding?: string) =>
+          projects
+            .subdirectories()
+            .filter(
+              (directory) =>
+                (!excluding || pathKey(directory) !== pathKey(excluding)) &&
+                pathKey(forDirectory(directory)?.worktree ?? "") === key,
+            )
+
+        if (project.directory) {
+          const directory = project.directory
+          batch(() => {
+            projects.hideSubdirectories([directory])
+
+            if (projects.hiddenRoots().includes(key) && remainingSubdirectories(directory).length === 0) {
+              projects.hide(idsForRoot())
+              projects.showRoot(key)
+            }
+          })
+
+          return
+        }
+
+        if (remainingSubdirectories().length > 0) {
+          projects.hideRoot(key)
+
+          return
+        }
+
+        batch(() => {
+          projects.hide(idsForRoot())
+          projects.showRoot(key)
+        })
       },
     },
     notification,

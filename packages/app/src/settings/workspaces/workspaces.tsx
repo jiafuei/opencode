@@ -115,10 +115,12 @@ export const SettingsWorkspaces: Component<{
     visibleWorkspaces(deleteState(), filterWorkspaceInventory(workspaces(), selectedProject()), workspaceKey),
   )
 
-  // Fetch sessions per workspace directory instead of paging through every session on the server.
-  const loadSessions = async (directories: readonly string[], signal?: AbortSignal) => {
+  // Fetch sessions per project so sessions inside worktree subdirectories are detected.
+  const loadSessions = async (projectIDs: readonly string[], signal?: AbortSignal) => {
+    const unique = [...new Set(projectIDs)]
+
     const fetched = await Promise.all(
-      directories.map((directory) => listAllSessions(serverSDK.api.session, { order: "desc", directory }, { signal })),
+      unique.map((project) => listAllSessions(serverSDK.api.session, { order: "desc", project }, { signal })),
     )
 
     const sessions = fetched.flat()
@@ -126,17 +128,12 @@ export const SettingsWorkspaces: Component<{
     return mergeWorkspaceSessionInventory(sessions, data.session.list())
   }
 
-  const workspaceDirectories = createMemo(() => workspaces().map((workspace) => workspace.directory))
+  const workspaceProjectIDs = createMemo(() => [...new Set(workspaces().map((workspace) => workspace.project.id))])
 
   const sessionQuery = useQuery(() => ({
-    queryKey: [
-      serverSDK.scope,
-      null,
-      "settings-workspace-sessions",
-      workspaceDirectories().map((directory) => String(pathKey(directory))),
-    ] as const,
-    queryFn: () => loadSessions(workspaceDirectories()),
-    enabled: serverSDK.connection.status() === "connected" && workspaceDirectories().length > 0,
+    queryKey: [serverSDK.scope, null, "settings-workspace-sessions", workspaceProjectIDs()] as const,
+    queryFn: () => loadSessions(workspaceProjectIDs()),
+    enabled: serverSDK.connection.status() === "connected" && workspaceProjectIDs().length > 0,
     placeholderData: (previous) => previous,
     refetchOnMount: "always",
   }))
@@ -206,7 +203,7 @@ export const SettingsWorkspaces: Component<{
   }
 
   const inspect = async (
-    target: { directory: string; projectWorktree: string },
+    target: Pick<WorkspaceTarget, "directory" | "projectID" | "projectWorktree">,
     active: string | undefined,
     signal?: AbortSignal,
   ) => {
@@ -215,7 +212,7 @@ export const SettingsWorkspaces: Component<{
     const [working, branch, sessions, checkout] = await Promise.all([
       serverSDK.api.vcs.status({ location: { directory } }, { signal }),
       serverSDK.api.vcs.diff({ location: { directory }, mode: "branch" }, { signal }),
-      loadSessions([directory], signal),
+      loadSessions([target.projectID], signal),
       // A worktree's repository lives in the project's checkout. Without it git can't read the worktree, and both
       // reads above come back empty instead of failing.
       serverSDK.api.file.list({ location: { directory }, path: target.projectWorktree }, { signal }).then(

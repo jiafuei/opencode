@@ -1,20 +1,21 @@
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
-import type { Project } from "@/runtime/server/types"
+import type { ProjectEntry } from "@/runtime/server/types"
 import { canUseServer } from "@/runtime/server/health-machine"
 import { useSettingsSurface } from "@/settings/surface"
 import { useLayout } from "@/shell/state/layout"
 import { tabKey, useTabs } from "@/shell/tabs/tabs"
 import { tabProjectDirectory } from "@/shell/tabs/project-sessions"
 import { pathKey } from "@/workspaces/path-key"
+import { canonicalSubdirectory } from "@/workspaces/paths"
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import { createProjectActions } from "./actions"
 
 type StartTarget =
   | { type: "loading"; connection?: ServerConnection.Any; project?: undefined }
   | { type: "reconnect" | "add"; connection: ServerConnection.Any; project?: undefined }
-  | { type: "new"; connection: ServerConnection.Any; project: Project }
+  | { type: "new"; connection: ServerConnection.Any; project: ProjectEntry }
 
 export function useProjectStart() {
   const layout = useLayout()
@@ -51,19 +52,24 @@ export function useProjectStart() {
     if (!ctx || !ServerConnection.http(connection) || !canUseServer(global.servers.health[key]))
       return { type: "reconnect", connection }
 
-    const used = ctx.projects.used()
+    const entries = ctx.projects.entries()
 
     const directory = tab?.server === key ? tabProjectDirectory(ctx, tab, tabs.info[tabKey(tab)]?.directory) : undefined
 
     const preferred = directory ?? (last.server === key ? last.directory : undefined)
 
-    const worktree = preferred && (ctx.projects.forDirectory(preferred)?.worktree ?? preferred)
+    const owner = preferred ? ctx.projects.forDirectory(preferred) : undefined
 
-    const selected = worktree && used.find((project) => pathKey(project.worktree) === pathKey(worktree))
+    const targetDirectory = owner && preferred ? (canonicalSubdirectory(owner, preferred) ?? owner.worktree) : preferred
 
-    const lastID = ctx.projects.last()?.id
+    const selected = targetDirectory
+      ? (entries.find((project) => pathKey(project.directory ?? project.worktree) === pathKey(targetDirectory)) ??
+        (owner
+          ? entries.find((project) => !project.directory && pathKey(project.worktree) === pathKey(owner.worktree))
+          : undefined))
+      : undefined
 
-    const project = selected || used.find((project) => project.id === lastID) || used[0]
+    const project = selected ?? ctx.projects.last() ?? entries[0]
 
     if (project) return { type: "new", project, connection }
 
@@ -91,8 +97,9 @@ export function useProjectStart() {
     }
 
     if (next.type === "new") {
-      global.serverCtx(server)?.projects.touch(next.project.worktree)
-      void tabs.newDraft({ server, directory: next.project.worktree, draftID })
+      const directory = next.project.directory ?? next.project.worktree
+      global.serverCtx(server)?.projects.touch(directory, next.project.worktree)
+      void tabs.newDraft({ server, directory, draftID })
 
       return true
     }

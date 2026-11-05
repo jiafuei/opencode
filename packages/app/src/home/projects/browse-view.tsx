@@ -3,7 +3,6 @@ import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Dialog, DialogBody, DialogFooter, DialogTitle } from "@opencode/ui/dialog"
 import { Icon } from "@opencode/ui/icon"
-import { displayName } from "@opencode/ui/project-avatar"
 import { SearchHighlight, SearchList } from "@opencode/ui/search-list"
 import { useQuery } from "@tanstack/solid-query"
 import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
@@ -18,8 +17,9 @@ import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
 import type { LocalProject } from "@/shell/state/layout"
 import { createProjectSessionActions } from "@/shell/tabs/project-sessions"
 import { pathKey } from "@/workspaces/path-key"
+import { canonicalSubdirectory, projectEntryName } from "@/workspaces/paths"
 import { HOME_SESSION_LIMIT, mergeHomeSessionIndex } from "../sessions/index"
-import { projectSessionDirectories, projectSessionsQuery } from "../sessions/queries"
+import { projectSessionScope, projectSessionsQuery } from "../sessions/queries"
 import type { ProjectBrowserTarget } from "./browse"
 import "@/shell/commands/dialog.css"
 import "@/shell/palette-menu.css"
@@ -41,11 +41,13 @@ export default function ProjectBrowserView(props: { initial?: ProjectBrowserTarg
 
       const label = servers.label(conn)
 
-      return (global.serverCtx(server)?.projects.used() ?? [])
-        .filter((project) =>
-          [label, displayName(project), project.worktree].some((value) => value.toLowerCase().includes(match)),
-        )
-        .map((project) => ({ server, label, project, directory: project.worktree }))
+      return (global.serverCtx(server)?.projects.entries() ?? [])
+        .filter((project) => {
+          const directory = project.directory ?? project.worktree
+
+          return [label, projectEntryName(project), directory].some((value) => value.toLowerCase().includes(match))
+        })
+        .map((project) => ({ server, label, project, directory: project.directory ?? project.worktree }))
     })
   })
 
@@ -88,7 +90,7 @@ export default function ProjectBrowserView(props: { initial?: ProjectBrowserTarg
                 {(item, row) => (
                   <button type="button" class="command-palette-row" data-size="compact" {...row}>
                     <SessionTabAvatarView project={item().project} directory={item().directory} unread={false} />
-                    <ResultLabel title={displayName(item().project)} directory={item().directory} />
+                    <ResultLabel title={projectEntryName(item().project)} directory={item().directory} />
                     <Icon name="chevron-right" class="shrink-0 text-v2-icon-icon-muted rtl:rotate-180" />
                   </button>
                 )}
@@ -120,11 +122,22 @@ function ProjectSessions(props: { target: ProjectBrowserTarget; back: () => void
 
   const context = useServerCtx(connection)
 
-  const project = createMemo<LocalProject>(
-    () => context()?.projects.forDirectory(props.target.directory) ?? { worktree: props.target.directory },
-  )
+  const project = createMemo<LocalProject>(() => {
+    const projects = context()?.projects
+    const target = pathKey(props.target.directory)
+    const entry = projects?.entries().find((item) => pathKey(item.directory ?? item.worktree) === target)
 
-  const directories = createMemo(() => projectSessionDirectories(project()))
+    if (entry) return entry
+
+    const found = projects?.forDirectory(props.target.directory)
+
+    if (!found) return { worktree: props.target.directory }
+    const directory = canonicalSubdirectory(found, props.target.directory)
+
+    return directory ? { ...found, directory } : found
+  })
+
+  const scope = createMemo(() => projectSessionScope(project()))
 
   const unavailable = () => !context() || !canUseServer(global.servers.health[props.target.server])
 
@@ -150,10 +163,10 @@ function ProjectSessions(props: { target: ProjectBrowserTarget; back: () => void
     }),
   )
 
-  const recent = useQuery(() => projectSessionsQuery(connection(), context(), directories()))
+  const recent = useQuery(() => projectSessionsQuery(connection(), context(), scope()))
 
   const search = useQuery(() =>
-    projectSessionsQuery(connection(), context(), filter.search ? directories() : undefined, filter.search),
+    projectSessionsQuery(connection(), context(), filter.search ? scope() : undefined, filter.search),
   )
 
   const current = () => (text() ? search : recent)
@@ -166,7 +179,14 @@ function ProjectSessions(props: { target: ProjectBrowserTarget; back: () => void
     const ctx = context()
 
     if (!ctx) return []
-    const scope = new Set(directories().map(pathKey))
+    const currentScope = scope()
+    const scoped = currentScope.project
+    const directories = new Set(currentScope.directories.map(pathKey))
+
+    const matchesScope = (session: SessionInfo) =>
+      scoped
+        ? session.projectID === scoped.id && (session.subpath ?? "") === scoped.subpath
+        : directories.has(pathKey(session.location.directory))
 
     const rows = recent.isPending ? [] : (recent.data?.().sessions ?? [])
 
@@ -181,7 +201,7 @@ function ProjectSessions(props: { target: ProjectBrowserTarget; back: () => void
     return results
       .filter(
         (session) =>
-          scope.has(pathKey(session.location.directory)) &&
+          matchesScope(session) &&
           (!needle ||
             [sessionLabel(session), session.id, session.location.directory].some((value) =>
               value.toLowerCase().includes(needle),
@@ -195,10 +215,10 @@ function ProjectSessions(props: { target: ProjectBrowserTarget; back: () => void
     const conn = connection()
 
     if (dialog.closing || !conn || unavailable()) return
-    const directory = project().worktree
+    const directory = project().directory ?? project().worktree
     dialog.close()
 
-    if (session) return actions.openProjectSession(conn, directory, session)
+    if (session) return actions.openProjectSession(conn, session)
     actions.openProjectNewSession(conn, directory)
   }
 
@@ -207,7 +227,7 @@ function ProjectSessions(props: { target: ProjectBrowserTarget; back: () => void
       <SearchList
         query={filter.text}
         onQuery={(value) => setFilter("text", value)}
-        placeholder={language.t("home.sessions.search.placeholder.scoped", { scope: displayName(project()) })}
+        placeholder={language.t("home.sessions.search.placeholder.scoped", { scope: projectEntryName(project()) })}
         items={sessions()}
         key={(session) => session.id}
         empty={language.t(

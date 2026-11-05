@@ -3,7 +3,7 @@ import { hashKey, queryOptions, skipToken } from "@tanstack/solid-query"
 import type { ServerConnection } from "@/runtime/server/registry"
 import type { ServerCtx } from "@/runtime/server/runtime"
 import type { LocalProject } from "@/shell/state/layout"
-import { workspaceSelectionDirectories } from "@/workspaces/paths"
+import { joinSubdirectory, projectSubdirectory, workspaceSelectionDirectories } from "@/workspaces/paths"
 import { isSessionNotFoundError } from "@/runtime/server/errors"
 import { looksLikeSessionID } from "@/session/search"
 import { HOME_SESSION_INDEX_LIMIT, loadHomeSessionIndex } from "./index"
@@ -95,8 +95,35 @@ export function homeSessionsQuery(conn: ServerConnection.Any | undefined, ctx: S
   })
 }
 
+// A subdirectory entry lists the sessions of that subdirectory, in the main checkout and in each worktree.
 export function projectSessionDirectories(project: LocalProject) {
-  return [project.worktree, ...workspaceSelectionDirectories(project, [])]
+  const roots = [project.worktree, ...workspaceSelectionDirectories(project, [])]
+
+  if (!project.directory) return roots
+  const subdirectory = projectSubdirectory(project.worktree, project.directory)
+
+  return roots.map((root) => joinSubdirectory(root, subdirectory))
+}
+
+// A project entry matches sessions by project and subpath, which covers every worktree. The global project and
+// directories without one match by exact directory.
+export type ProjectSessionScope = {
+  readonly project?: { readonly id: string; readonly subpath: string }
+  readonly directories: string[]
+}
+
+export function projectSessionScope(project: LocalProject): ProjectSessionScope {
+  const directories = projectSessionDirectories(project)
+
+  if (!project.id || project.id === "global") return { directories }
+
+  return {
+    project: {
+      id: project.id,
+      subpath: project.directory ? projectSubdirectory(project.worktree, project.directory).slice(1) : "",
+    },
+    directories,
+  }
 }
 
 export async function lookupHomeSession(ctx: ServerCtx, sessionID: string, signal?: AbortSignal) {
@@ -111,15 +138,15 @@ export async function lookupHomeSession(ctx: ServerCtx, sessionID: string, signa
 export function projectSessionsQuery(
   conn: ServerConnection.Any | undefined,
   ctx: ServerCtx | undefined,
-  directories: string[] | undefined,
+  scope: ProjectSessionScope | undefined,
   search = "",
 ) {
   return queryOptions({
-    queryKey: ["project-sessions", conn, directories, search] as const,
+    queryKey: ["project-sessions", conn, scope, search] as const,
     retry: false,
     gcTime: 30_000,
     queryFn:
-      ctx && directories
+      ctx && scope
         ? async ({ signal }) => {
             const deadline = withDeadline(signal)
 
@@ -129,8 +156,24 @@ export function projectSessionsQuery(
               return { sessions: exact ? [exact] : [], partial: false }
             }
 
+            if (scope.project) {
+              const result = await ctx.sdk.api.session.list(
+                {
+                  project: scope.project.id,
+                  subpath: scope.project.subpath,
+                  parentID: null,
+                  limit: HOME_SESSION_INDEX_LIMIT,
+                  order: "desc",
+                  search: search || undefined,
+                },
+                { signal: deadline },
+              )
+
+              return { sessions: result.data, partial: false }
+            }
+
             const results = await Promise.allSettled(
-              directories.map((directory) =>
+              scope.directories.map((directory) =>
                 ctx.sdk.api.session.list(
                   {
                     directory,

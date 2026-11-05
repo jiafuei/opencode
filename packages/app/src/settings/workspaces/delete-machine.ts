@@ -110,6 +110,7 @@ export type WorkspaceDeleteEffect =
       readonly type: "inspect.run"
       readonly attempt: number
       readonly directory: string
+      readonly projectID: string
       readonly projectWorktree: string
       readonly active: string | undefined
       readonly timeoutMs: number
@@ -357,6 +358,7 @@ function inspectRun(attempt: number, target: WorkspaceTarget, active: string | u
     type: "inspect.run",
     attempt,
     directory: target.directory,
+    projectID: target.projectID,
     projectWorktree: target.projectWorktree,
     active,
     timeoutMs: WORKSPACE_INSPECT_TIMEOUT_MS,

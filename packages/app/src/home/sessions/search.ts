@@ -1,7 +1,7 @@
 import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServers } from "@/runtime/server/registry"
-import { displayName } from "@opencode/ui/project-avatar"
+import { projectEntryName } from "@/workspaces/paths"
 import { sessionLabel } from "@/session/title"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useQuery } from "@tanstack/solid-query"
@@ -140,7 +140,7 @@ export function createHomeSessionSearchController(
   const placeholder = createMemo(() => {
     const project = home.project.selected()
 
-    if (project) return language.t("home.sessions.search.placeholder.scoped", { scope: displayName(project) })
+    if (project) return language.t("home.sessions.search.placeholder.scoped", { scope: projectEntryName(project) })
 
     if (home.server.list().length > 1) {
       const conn = home.server.focused()

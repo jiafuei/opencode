@@ -288,7 +288,9 @@ export function Prompt(props: PromptProps) {
   const [auto, setAuto] = createSignal<AutocompleteRef>()
   const move = usePromptMove({
     projectID: () =>
-      (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ?? data.location.info()?.project.id,
+      (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
+      currentLocation.current?.project.id ??
+      data.location.info(currentLocation.ref)?.project.id,
     sessionID: () => props.sessionID,
   })
   const [pendingDirectory, setPendingDirectory] = createSignal<string>()
@@ -307,7 +309,10 @@ export function Prompt(props: PromptProps) {
           }
           const sessionID = props.sessionID
           const session = sessionID ? data.session.get(sessionID) : undefined
-          const sourceProjectID = session?.projectID ?? data.location.info()?.project.id
+          const sourceProjectID =
+            session?.projectID ??
+            currentLocation.current?.project.id ??
+            data.location.info(currentLocation.ref)?.project.id
           const value = input.trim()
           const expanded =
             value === "~" ? paths.home : value.startsWith("~/") ? path.join(paths.home, value.slice(2)) : value
@@ -325,12 +330,12 @@ export function Prompt(props: PromptProps) {
               setPendingDirectory(undefined)
               return
             }
-            if (sourceProjectID) directoryRecents.touch(sourceProjectID, location.directory)
+            directoryRecents.touch(location.project.id, location.directory)
             currentLocation.set(location)
             setPendingDirectory(undefined)
             return
           }
-          const error = await client.api.session.move({ sessionID, directory: input }).then(
+          const error = await client.api.session.move({ sessionID, directory }).then(
             () => undefined,
             (error) => error,
           )
@@ -338,7 +343,9 @@ export function Prompt(props: PromptProps) {
             toast.show({ title: "Failed to change directory", message: errorMessage(error), variant: "error" })
             return
           }
-          if (sourceProjectID) directoryRecents.touch(sourceProjectID, directory)
+          const targetProjectID =
+            data.location.info({ directory })?.project.id ?? data.session.get(sessionID)?.projectID ?? sourceProjectID
+          if (targetProjectID) directoryRecents.touch(targetProjectID, directory)
         },
       },
     ],
@@ -652,10 +659,7 @@ export function Prompt(props: PromptProps) {
           const content = await openEditor({
             renderer,
             value,
-            cwd:
-              (data.location.info()?.project.directory === "/" ? undefined : data.location.info()?.project.directory) ||
-              data.location.default().directory ||
-              paths.cwd,
+            cwd: currentLocation.current?.directory || data.location.default().directory || paths.cwd,
           }).catch((error) => {
             toast.show({ title: "Failed to open editor", message: errorMessage(error), variant: "error" })
           })
@@ -2169,7 +2173,8 @@ export function Prompt(props: PromptProps) {
           if (query !== "") return []
           const projectID =
             (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
-            data.location.info()?.project.id
+            currentLocation.current?.project.id ??
+            data.location.info(currentLocation.ref)?.project.id
           if (!projectID) return []
           return directoryRecents.list(projectID).map((item) => {
             const value = directoryRecentValue(item.directory, paths.home)
