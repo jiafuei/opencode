@@ -27,11 +27,16 @@ export interface Sources {
   readonly agents: readonly AbsolutePath[]
 }
 
-/** Platform system configuration directory (`/Library/Application Support/opencode`, `/etc/opencode`, `C:\ProgramData\opencode`). */
+/**
+ * System configuration directory: the V1 environment override, else the platform default
+ * (`/Library/Application Support/opencode`, `/etc/opencode`, `C:\ProgramData\opencode`).
+ */
 export function systemDirectory(
   platform: NodeJS.Platform = process.platform,
   windowsDirectory = ConfigHost.windowsDirectory,
+  env: NodeJS.ProcessEnv = process.env,
 ) {
+  if (env.OPENCODE_TEST_MANAGED_CONFIG_DIR) return AbsolutePath.make(path.resolve(env.OPENCODE_TEST_MANAGED_CONFIG_DIR))
   if (platform === "darwin") return AbsolutePath.make("/Library/Application Support/opencode")
   // ProgramData on the drive Windows runs from, never `%ProgramData%`: whoever launches OpenCode sets its environment,
   // and managed policy must not follow it.
@@ -41,7 +46,9 @@ export function systemDirectory(
 }
 
 /** macOS MDM managed preferences plists, most specific first; the first one present wins. */
-export function preferencePaths(user: string) {
+export function preferencePaths(user: string, env: NodeJS.ProcessEnv = process.env) {
+  if (env.OPENCODE_TEST_MANAGED_PREFERENCES_PATH)
+    return [AbsolutePath.make(path.resolve(env.OPENCODE_TEST_MANAGED_PREFERENCES_PATH))]
   const machine = AbsolutePath.make("/Library/Managed Preferences/ai.opencode.managed.plist")
   // Anything but one path segment could point the per-user plist outside Managed Preferences.
   if (!user || user === "." || user === ".." || /[/\0]/.test(user)) return [machine]
