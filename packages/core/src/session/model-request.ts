@@ -107,6 +107,7 @@ export interface Input {
   readonly messages: Array<SessionHookMessage.RequestMessage>
   /** Stored sequence numbers by message ID. Set only by the durable runner to track in-place tool updates. */
   readonly messageSeqs?: ReadonlyMap<string, number>
+  readonly toolChoice?: "required"
   /** Only the durable runner may use a stateful WebSocket. */
   readonly webSocket?: "session"
   /** Prompt size, measured by the provider or estimated. The default output limit leaves room for it. */
@@ -607,6 +608,7 @@ export const layer = Layer.effect(
         system,
         messages: tracked ? tracked.messages : preparedMessages,
         tools: tracked ? tracked.tools : offered,
+        toolChoice: input.toolChoice,
         ...generation,
         native: Object.keys(native).length === 0 ? undefined : native,
       })
