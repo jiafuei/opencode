@@ -76,6 +76,12 @@ export const ContextManagement = Schema.Struct({
 })
 export type ContextManagement = typeof ContextManagement.Type
 
+/** On-demand compaction: the response is a single signed compaction block and no reply. */
+export const Compaction = Schema.Struct({
+  type: Schema.Literal("summarize"),
+  instructions: Schema.optional(Schema.String),
+})
+
 // =============================================================================
 // Request Body
 // =============================================================================
@@ -179,6 +185,7 @@ type AnthropicUserBlock =
 const AnthropicCompactionBlock = Schema.Struct({
   type: Schema.Literal("compaction"),
   content: Schema.NullOr(Schema.String),
+  signature: Schema.optional(Schema.String),
 })
 type AnthropicAssistantBlock =
   | typeof AnthropicCompactionBlock.Type
@@ -288,6 +295,8 @@ const OutputConfigInput = Schema.Struct({
 const Options = Schema.Struct({
   /** Advanced in-band compaction. The caller owns checkpoint persistence and recovery. */
   contextManagement: Schema.optional(ContextManagement),
+  /** On-demand compaction. The caller replaces the summarized messages with the returned block. */
+  compaction: Schema.optional(Compaction),
   thinking: Schema.optional(Thinking),
   effort: Schema.optional(Schema.String),
   service_tier: Schema.optional(AnthropicServiceTier),
@@ -315,6 +324,7 @@ export type AnthropicMessagesBody = {
       readonly instructions?: string
     }>
   }
+  readonly compaction?: typeof Compaction.Type
   readonly model: string
   readonly system?: ReadonlyArray<AnthropicTextBlock>
   readonly messages: ReadonlyArray<AnthropicMessage>
@@ -443,7 +453,7 @@ type AnthropicEvent = Schema.Schema.Type<typeof AnthropicEvent>
 
 interface ParserState {
   readonly provider: LLMRequest["model"]["provider"]
-  readonly compactions: Readonly<Record<number, string | null>>
+  readonly compactions: Readonly<Record<number, typeof AnthropicCompactionBlock.Type>>
   readonly metadataKey: string
   readonly tools: ToolStream.State<number>
   // `streamed` once a `signature_delta` arrived: the first replaces the `content_block_start` signature, later ones append.
@@ -820,7 +830,11 @@ const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, breakpoi
         if (part.type === "compaction") {
           if (part.provider !== request.model.provider || part.text === undefined)
             return yield* invalid("Compaction state must be replayed to its originating provider and API")
-          content.push({ type: "compaction", content: part.text })
+          content.push({
+            type: "compaction",
+            content: part.text,
+            signature: signatureFromMetadata(part.native, metadataKey),
+          })
           continue
         }
         if (part.type === "text") {
@@ -935,11 +949,12 @@ const fitThinking = (thinking: AnthropicThinking | undefined, maxTokens: number)
       }
     : thinking
 
+const REPLAY_TRIGGER = 1_000_000
+
 const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (
   request: LLMRequest,
 ): Effect.fn.Return<AnthropicMessagesBody, AIError> {
   const options = yield* decodeOptions(request.native ?? {})
-  const management = options.contextManagement
   const outputConfig = options.output_config ?? options.outputConfig
   const format = outputConfig?.format ?? undefined
   const updates = resolveEffortUpdates(request, options.effort ?? outputConfig?.effort ?? undefined)
@@ -962,6 +977,16 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (
           cache_control: cacheControl(breakpoints, part.cache),
         }))
   const messages = yield* lowerMessages(updates.request, breakpoints)
+  // Anthropic rejects a replayed threshold block unless the request carries the threshold strategy. Its trigger is
+  // out of reach, so replay never compacts in-band and the caller keeps deciding when to compact.
+  const replaysThreshold = messages.some((message) =>
+    message.content.some((block) => block.type === "compaction" && block.signature === undefined),
+  )
+  const management: ContextManagement | undefined =
+    options.contextManagement ??
+    (replaysThreshold
+      ? { edits: [{ type: "compact_20260112", trigger: { type: "input_tokens", value: REPLAY_TRIGGER } }] }
+      : undefined)
   yield* Cache.warnDropped(breakpoints, "Anthropic Messages", ANTHROPIC_BREAKPOINT_CAP)
   const output_config =
     updates.effort === undefined && format === undefined ? undefined : { effort: updates.effort, format }
@@ -987,6 +1012,7 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (
     metadata: options.metadata,
     service_tier: options.service_tier ?? options.serviceTier,
     speed: options.speed,
+    compaction: options.compaction,
   }
   if (!management) return body
   return {
@@ -1006,7 +1032,8 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (
 // Stream Parsing
 // =============================================================================
 const mapFinishReason = (reason: string | null | undefined): FinishReason => {
-  if (reason === "end_turn" || reason === "stop_sequence" || reason === "pause_turn") return "stop"
+  if (reason === "end_turn" || reason === "stop_sequence" || reason === "pause_turn" || reason === "compaction")
+    return "stop"
   if (reason === "max_tokens" || reason === "model_context_window_exceeded") return "length"
   if (reason === "tool_use") return "tool-calls"
   if (reason === "refusal") return "content-filter"
@@ -1221,10 +1248,17 @@ const onContentBlockDelta = Effect.fnUntraced(function* (
   const delta = event.delta
 
   if (delta.type === "compaction_delta") {
-    if (event.index === undefined || !(event.index in state.compactions) || delta.content === undefined)
+    const block = event.index === undefined ? undefined : state.compactions[event.index]
+    if (event.index === undefined || !block || delta.content === undefined)
       return yield* ProviderShared.eventError(ADAPTER, "Compaction delta is missing its block or content")
     return [
-      { ...state, compactions: { ...state.compactions, [event.index]: delta.content } },
+      {
+        ...state,
+        compactions: {
+          ...state.compactions,
+          [event.index]: { ...block, content: delta.content },
+        },
+      },
       NO_EVENTS,
     ] satisfies StepResult
   }
@@ -1292,14 +1326,17 @@ const onContentBlockDelta = Effect.fnUntraced(function* (
 
 const onContentBlockStop = Effect.fnUntraced(function* (state: ParserState, event: AnthropicEvent) {
   if (event.index === undefined) return [state, NO_EVENTS] satisfies StepResult
-  if (event.index in state.compactions) {
-    const { [event.index]: content, ...compactions } = state.compactions
+  const block = state.compactions[event.index]
+  if (block) {
+    const { [event.index]: _, ...compactions } = state.compactions
     const events: StreamEvent[] = []
     const lifecycle = Lifecycle.start(state.lifecycle)
     events.push(
       StreamEvent.compaction({
         provider: state.provider,
-        text: content,
+        text: block.content,
+        native:
+          block.signature === undefined ? undefined : nativeMetadata(state.metadataKey, { signature: block.signature }),
       }),
     )
     return [{ ...state, compactions, lifecycle }, events] satisfies StepResult
@@ -1442,7 +1479,13 @@ const step = (state: ParserState, event: AnthropicEvent) => {
       const decoded = Schema.decodeUnknownOption(AnthropicCompactionBlock)(event.content_block)
       if (event.index === undefined || Option.isNone(decoded)) return invalidStreamEvent(event)
       return Effect.succeed<StepResult>([
-        { ...state, compactions: { ...state.compactions, [event.index]: decoded.value.content } },
+        {
+          ...state,
+          compactions: {
+            ...state.compactions,
+            [event.index]: decoded.value,
+          },
+        },
         NO_EVENTS,
       ])
     }
@@ -1508,7 +1551,7 @@ export const protocol = Protocol.make({
 })
 
 export const transport = <
-  Body extends Pick<AnthropicMessagesBody, "messages" | "context_management" | "thinking" | "speed">,
+  Body extends Pick<AnthropicMessagesBody, "messages" | "context_management" | "compaction" | "thinking" | "speed">,
 >() => {
   const http = HttpTransport.httpJson<Body, string>({ framing })
   return {
@@ -1534,17 +1577,19 @@ export const transport = <
 }
 
 function requiredBetaHeaders(
-  body: Pick<AnthropicMessagesBody, "messages" | "context_management" | "thinking" | "speed">,
+  body: Pick<AnthropicMessagesBody, "messages" | "context_management" | "compaction" | "thinking" | "speed">,
 ) {
   // Always request interleaved thinking. The API accepts the header on any
   // model and ignores it where unsupported, while manual-thinking models need
   // it for thinking between tool calls.
   const betas: string[] = ["interleaved-thinking-2025-05-14"]
-  const requestsCompaction = (body.context_management?.edits.length ?? 0) > 0
-  const replaysCompaction = body.messages.some((message) =>
-    message.content.some((block) => block.type === "compaction"),
+  // Threshold compaction blocks are unsigned; on-demand blocks carry a signature and their own beta.
+  const replayed = body.messages.flatMap((message) =>
+    message.content.flatMap((block) => (block.type === "compaction" ? [block] : [])),
   )
-  if (requestsCompaction || replaysCompaction) betas.push("compact-2026-01-12")
+  if ((body.context_management?.edits.length ?? 0) > 0 || replayed.some((block) => block.signature === undefined))
+    betas.push("compact-2026-01-12")
+  if (body.compaction || replayed.some((block) => block.signature !== undefined)) betas.push("compact-2026-09-04")
 
   if (body.messages.some((message) => message.role === "system" && message.output_config !== undefined))
     betas.push("mid-conversation-output-config-2026-07-01")
