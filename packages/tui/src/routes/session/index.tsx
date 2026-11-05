@@ -4010,6 +4010,7 @@ const subagentMoney = new Intl.NumberFormat("en-US", {
 
 function Subagent(props: ToolProps) {
   const { navigate } = useRoute()
+  const ctx = use()
   const data = useData()
   const sessionID = createMemo(
     () =>
@@ -4020,7 +4021,12 @@ function Subagent(props: ToolProps) {
   )
   const description = createMemo(() => stringValue(props.input.description))
   const continuation = createMemo(() => Boolean(stringValue(props.input.sessionID)))
-  const model = createMemo(() => subagentModelLabel(stringValue(props.input.model), data.location.model.list()))
+  const model = createMemo(() =>
+    subagentModelLabel(
+      stringValue(props.input.model),
+      data.location.model.list(data.session.get(ctx.sessionID)?.location),
+    ),
+  )
   const isRunning = createMemo(() => {
     const id = sessionID()
     return props.part.state.status === "running" || Boolean(id && data.session.status(id) === "running")

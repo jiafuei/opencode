@@ -1,13 +1,15 @@
 import { useTheme } from "../context/theme"
 import { DialogHeader, DialogLayout } from "../ui/dialog"
 import { useData } from "../context/data"
+import { useLocation } from "../context/location"
 import { For, Match, Switch, Show, createMemo } from "solid-js"
 
 export function DialogStatus() {
   const data = useData()
+  const location = useLocation()
   const theme = useTheme().surface("dialog")
 
-  const mcp = createMemo(() => data.location.mcp.server.list() ?? [])
+  const mcp = createMemo(() => data.location.mcp.server.list(location.ref) ?? [])
   const color = (status: string) => {
     if (status === "connected") return theme.text.feedback.success.base
     if (status === "failed") return theme.text.feedback.error.base

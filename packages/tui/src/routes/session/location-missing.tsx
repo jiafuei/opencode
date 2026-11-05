@@ -10,6 +10,7 @@ import { useToast } from "../../ui/toast"
 import { errorMessage } from "../../util/error"
 import { DialogWorkspaces, type WorkspaceSelection } from "../../component/dialog-workspaces"
 import { useData } from "../../context/data"
+import { resolveWorktreeSubdirectory } from "../../util/project"
 
 export function SessionLocationMissing(props: { directory: string; projectID: string; sessionID: string }) {
   const dialog = useDialog()
@@ -34,6 +35,7 @@ export function SessionLocationMissing(props: { directory: string; projectID: st
 
   async function select(selection: WorkspaceSelection) {
     dialog.clear()
+    const sub = data.session.get(props.sessionID)?.subpath
     const directory =
       selection.type === "directory"
         ? selection.directory
@@ -41,7 +43,7 @@ export function SessionLocationMissing(props: { directory: string; projectID: st
             .create({ projectID: props.projectID, name: selection.name })
             .then((result) => {
               if (!result.directory) throw new Error("No worktree directory returned")
-              return result.directory
+              return resolveWorktreeSubdirectory(client.api, result.directory, sub)
             })
             .catch((error) => {
               toast.show({ title: "Creating workspace failed", message: errorMessage(error), variant: "error" })
