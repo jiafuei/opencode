@@ -2216,6 +2216,9 @@
                     "type": "object",
                     "description": "Stored on the message. The model doesn't see it."
                   },
+                  "format": {
+                    "$ref": "#/components/schemas/Session.Message.OutputFormat"
+                  },
                   "delivery": {
                     "anyOf": [
                       {
@@ -27794,6 +27797,9 @@
           },
           "metadata": {
             "type": "object"
+          },
+          "format": {
+            "$ref": "#/components/schemas/Session.Message.OutputFormat"
           }
         },
         "required": ["text"],
@@ -28466,6 +28472,20 @@
       "Session.Message.Native": {
         "type": "object"
       },
+      "Session.Message.OutputFormat": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["json_schema"]
+          },
+          "schema": {
+            "type": "object"
+          }
+        },
+        "required": ["type", "schema"],
+        "additionalProperties": false
+      },
       "Session.Message.Shell": {
         "type": "object",
         "properties": {
@@ -28774,6 +28794,9 @@
             "items": {
               "$ref": "#/components/schemas/Prompt.SkillAttachment"
             }
+          },
+          "format": {
+            "$ref": "#/components/schemas/Session.Message.OutputFormat"
           },
           "type": {
             "type": "string",

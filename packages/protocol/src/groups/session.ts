@@ -393,6 +393,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
               description: "Stored on the message. The model doesn't see it.",
             })
             .pipe(optional),
+          format: SessionInbox.UserPayload.fields.format,
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
           resume: Schema.Boolean.pipe(Schema.optional).annotate({
             description:
