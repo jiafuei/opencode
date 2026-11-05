@@ -11,6 +11,7 @@ import { MediaStrip } from "../../component/media/strip"
 import { useTranscriptMedia } from "../../config/flag"
 import { Spinner } from "../../component/spinner"
 import { useMedia } from "../../context/media"
+import { transformMathSource } from "../../util/math"
 import { createSyntaxStyleMemo, useTheme, useThemes } from "../../context/theme"
 import { reasoningSummary } from "../../context/thinking"
 import { usePlugin } from "../../plugin/context"
@@ -123,6 +124,7 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
   const thinkingSyntax = createSyntaxStyleMemo(() =>
     generateThinkingSyntax(syntax(), theme.text.muted, renderer.nativeScene),
   )
+  const content = createMemo(() => transformMathSource(props.content))
   return (
     <Show
       when={ctx.markdownMode() === "rendered"}
@@ -132,7 +134,7 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
           drawUnstyledText={false}
           streaming={props.sourceStreaming}
           syntaxStyle={thinkingSyntax()}
-          content={props.content}
+          content={content()}
           conceal={false}
           fg={theme.text.muted}
         />
@@ -141,7 +143,7 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
       <markdown
         streaming={props.streaming}
         syntaxStyle={thinkingSyntax()}
-        content={props.content}
+        content={content()}
         tableOptions={{ style: "grid", cellPaddingX: 1, borderColor: theme.border.base }}
         conceal={true}
         fg={theme.text.muted}
@@ -221,6 +223,7 @@ export function TextPart(props: {
     partID: props.partID,
     text: props.part.text.trim(),
   }))
+  const content = createMemo(() => transformMathSource(props.part.text.trim()))
   return (
     <Show when={props.part.text.trim()}>
       <box paddingLeft={3} flexShrink={0}>
@@ -233,7 +236,7 @@ export function TextPart(props: {
           }}
           syntaxStyle={syntax()}
           renderBlock={plugins.markdown()}
-          content={props.part.text.trim()}
+          content={content()}
           streaming={props.message.time.completed === undefined}
           tableOptions={{ style: "grid", cellPaddingX: 1, borderColor: theme.border.base }}
           conceal={ctx.markdownMode() === "rendered"}
