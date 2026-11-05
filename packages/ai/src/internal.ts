@@ -7,7 +7,7 @@ export { RequestExecutor } from "./route/executor.js"
 export { WebSocketTransport } from "./route/transport/index.js"
 export { classifyProviderFailure } from "./provider-error.js"
 export { emptyInputJsonSchema } from "./tool.js"
-export { mergeTransport } from "./schema/index.js"
+export { mergeProviderOptions, mergeTransport } from "./schema/index.js"
 export type { CompactionOperations, StreamOptions } from "./route/client.js"
 export type { HttpMiddleware } from "./route/executor.js"
 export type {

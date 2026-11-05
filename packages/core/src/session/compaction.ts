@@ -9,15 +9,17 @@ import {
   isContextOverflow,
   type LLMRequest,
   Message,
+  type StreamEvent,
   type ToolEntry,
   UnknownProviderError,
   type Usage,
 } from "@opencode/ai/effect"
-import type { StreamOptions } from "@opencode/ai/internal"
+import { mergeProviderOptions, type StreamOptions } from "@opencode/ai/internal"
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
+import type { ConfigCompaction } from "@opencode/schema/config/compaction"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
+import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Schema, Scope, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
@@ -25,6 +27,7 @@ import { aiClient } from "../effect/app-node-platform.js"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
 import { Model } from "../model.js"
+import { PluginHooks } from "../plugin/hooks.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
 import { SessionCompactionBackground } from "./compaction-background.js"
@@ -46,6 +49,8 @@ export type Settings = {
   auto: boolean
   /** Room kept free below the model's limits before compacting: a share such as "20%", or tokens. Unset keeps 15%, and at least 16k, free. */
   buffer?: number | string
+  /** Compact at this token count or percentage of the active model's input limit, whichever ceiling is earlier. */
+  threshold?: ConfigCompaction.Threshold
   /** Tokens of recent conversation kept verbatim beside the summary. */
   keep: number
   /** Summarize in the background as the context nears the threshold, so automatic compaction can swap it in. */
@@ -103,6 +108,8 @@ type Prepared = Effect.Success<ReturnType<SessionModelRequest.Interface["compact
 
 type Streamed = {
   readonly text: string
+  // Appended in place by the fold, which owns it, so long streams are not copied per event.
+  readonly events: StreamEvent[]
 }
 
 /** A summary run off the critical path: it covers only `messages`, streams no deltas, and bills into `usage`. */
@@ -265,6 +272,7 @@ export const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const requests = yield* SessionModelRequest.Service
     const store = yield* SessionStore.Service
+    const hooks = yield* PluginHooks.Service
 
     const scope = yield* Scope.Scope
     const precomputed = new Map<SessionContext.Loaded["session"]["id"], Precomputed>()
@@ -311,7 +319,7 @@ export const layer = Layer.effect(
       if (trigger.reason !== "manual" && !settings.auto) return { status: "skipped" }
       if (
         trigger.reason === "auto" &&
-        !due(context, calculateCeiling(context.model.limit, settings.buffer), trigger.estimate)
+        !due(context, autoCeiling(context, settings), trigger.estimate)
       )
         return { status: "skipped" }
       const held = precomputed.get(context.session.id)
@@ -363,7 +371,7 @@ export const layer = Layer.effect(
       if (context.model.compaction?.type === "native") return
       // An unknown window has an infinite ceiling, which this never reaches. Past the ceiling it still starts: at the
       // end of a turn, the next prompt then swaps it in instead of waiting for a summary.
-      const ceiling = calculateCeiling(context.model.limit, settings.buffer)
+      const ceiling = autoCeiling(context, settings)
       const estimate = given ?? estimatePrompt(context)
       const first = context.messages.find((message) => hasMeasuredPrompt(message, context.model.ref))
       const cycleStart = first?.type === "assistant" && first.tokens ? promptTokens(first.tokens) : 0
@@ -461,6 +469,19 @@ export const layer = Layer.effect(
       held.usage.forEach((usage) => addSpent(context.session.id, usage))
       return { ...exit.value, metadata: { keepID: held.keepID, ...exit.value.metadata } }
     })
+
+    /** The earlier of the configured threshold and the buffer ceiling. */
+    const autoCeiling = (context: SessionContext.Loaded, settings: Settings) => {
+      const threshold = context.model.compaction?.threshold ?? settings.threshold
+      const window = context.model.limit.input || context.model.limit.context
+      const ceiling =
+        typeof threshold === "number"
+          ? threshold
+          : threshold !== undefined && window > 0
+            ? (window * Number.parseFloat(threshold)) / 100
+            : Number.POSITIVE_INFINITY
+      return Math.min(ceiling, calculateCeiling(context.model.limit, settings.buffer))
+    }
 
     const due = (context: SessionContext.Loaded, ceiling: number, estimate?: Estimate) => {
       const messages = context.messages
@@ -602,31 +623,81 @@ export const layer = Layer.effect(
         Effect.fail<Failure>({ error: { type: "provider.unsupported-operation", message } })
       const prepared = yield* prepare(context, context.messages, budget, "session")
 
-      const toResult = (window: ReadonlyArray<Message>, usage: Usage | undefined) =>
+      const toResult = (window: ReadonlyArray<Message>, usage: Usage | undefined, neutral = false) =>
         spend(context.session.id, usage && SessionUsage.record(usage, context.model.cost)).pipe(
           Effect.as<Result>({
             text: "",
             // Plain JSON, not the schema encoder: provider metadata can hold undefined entries, which it rejects.
-            native: { messages: JSON.parse(JSON.stringify(window)) },
+            native: { messages: JSON.parse(JSON.stringify(window)), ...(neutral ? { neutral } : {}) },
           }),
         )
 
-      const send = (request: LLMRequest) => {
+      const retained = SessionHistory.load(db, context.session.id, "local").pipe(
+        Effect.orDie,
+        Effect.map((history) => recentUserMessages(history, context.model, keep)),
+      )
+      const run = Effect.runPromiseWith(yield* Effect.context<never>())
+
+      // Plugin backends run before the API's own compaction operations and fall through when they set no result.
+      const send = Effect.fnUntraced(function* (request: LLMRequest) {
+        if (yield* hooks.has("session", "experimental.compaction.native", context.model.ref.providerID)) {
+          // A rejected `send` comes back as a hook defect, so its failure is kept to give `deliver` the original error.
+          // Any other plugin error fails the compaction without retrying.
+          let failed: AIError | Failure | undefined
+          const controller = new AbortController()
+          const event = yield* hooks
+            .trigger("session", "experimental.compaction.native", {
+              sessionID: context.session.id,
+              agent: context.agent.id,
+              model: context.model.ref,
+              messages: request.messages,
+              retained: yield* retained,
+              send: ({ options }) =>
+                run(
+                  stream(
+                    context,
+                    { ...request, providerOptions: mergeProviderOptions(request.providerOptions, options) },
+                    prepared.options,
+                  ).pipe(
+                    Effect.flatMap((reply) => ai.collect(Stream.fromIterable(reply.events))),
+                    Effect.map((collected) => ({ content: collected.message.content })),
+                    Effect.tapError((error) => Effect.sync(() => (failed = error))),
+                  ),
+                  { signal: controller.signal },
+                ),
+            })
+            .pipe(
+              Effect.onInterrupt(() => Effect.sync(() => controller.abort())),
+              Effect.catchDefect((defect) =>
+                Effect.fail<AIError | Failure>(failed ?? { error: toSessionError(defect) }),
+              ),
+            )
+          if (event.result) {
+            const replacement = yield* Schema.decodeUnknownEffect(Schema.Array(Message))(
+              event.result.replacement,
+            ).pipe(Effect.orDie)
+            const tokens = event.result.tokens
+            yield* spend(
+              context.session.id,
+              tokens && { tokens, cost: SessionUsage.calculateCost(context.model.cost, tokens) },
+            )
+            // Provider compaction items replay only where they were made; plain messages are model-neutral.
+            const opaque = replacement.some((message) => message.content.some((part) => part.type === "compaction"))
+            return yield* toResult(replacement, undefined, !opaque)
+          }
+        }
         if (ai.canCompact(request, { mechanism: "trigger" })) {
-          return Effect.gen(function* () {
-            const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
-            const retained = recentUserMessages(history, context.model, keep)
-            const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
-            return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
-          })
+          const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
+          return yield* toResult([...(yield* retained), Message.assistant(response.checkpoint)], response.usage)
         }
         if (ai.canCompact(request)) {
-          return llm
-            .compact(request, { mechanism: "endpoint", http: prepared.options.http })
-            .pipe(Effect.flatMap((response) => toResult(response.replacement, response.usage)))
+          const response = yield* llm.compact(request, { mechanism: "endpoint", http: prepared.options.http })
+          return yield* toResult(response.replacement, response.usage)
         }
-        return unsupported(`Native compaction is not supported for ${request.model.provider}/${request.model.api.name}`)
-      }
+        return yield* unsupported(
+          `Native compaction is not supported for ${request.model.provider}/${request.model.api.name}`,
+        )
+      })
 
       return yield* deliver(trigger, prepared, budget, send)
     })
@@ -828,8 +899,9 @@ export const layer = Layer.effect(
 
       return llm.stream(request, options).pipe(
         Stream.runFoldEffect(
-          (): Streamed => ({ text: "" }),
+          (): Streamed => ({ text: "", events: [] }),
           (streamed, event): Effect.Effect<Streamed, AIError | Failure> => {
+            streamed.events.push(event)
             if (event.type === "text-delta") {
               const next = { ...streamed, text: streamed.text + event.text }
               if (background) return Effect.succeed(next)
@@ -1007,6 +1079,7 @@ export const node = makeLocationNode({
     Job.node,
     aiClient,
     Model.node,
+    PluginHooks.node,
     SessionModelRequest.node,
     SessionRunnerModel.node,
     SessionStore.node,
