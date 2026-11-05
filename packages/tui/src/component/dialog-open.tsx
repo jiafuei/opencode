@@ -23,16 +23,18 @@ import { parseSessionID } from "@opencode/util/session-mention"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { sessionStatusGutter } from "./dialog-session-list"
 import { Spinner } from "./spinner"
-import { projectName } from "../util/project"
+import { projectLocationName, projectName, projectSubpath, resolveWorktreeSubdirectory } from "../util/project"
+import { useDirectoryRecents } from "../prompt/directory-recents"
+import { useStorageOptional } from "../context/storage"
 
 const RECENT_LIMIT = 8
 export const DialogOpenKey = Symbol("DialogOpen")
 
 type OpenTarget =
   | { type: "session"; sessionID: string }
-  | { type: "project"; directory: string; projectID?: string }
+  | { type: "project"; directory: string; projectID?: string; subpath?: string }
 
-type OpenView = { type: "projects" } | { type: "worktrees"; projectID: string }
+type OpenView = { type: "projects" } | { type: "worktrees"; projectID: string; subpath?: string }
 
 type OpenSelection = { view: OpenView; filter: string; selected?: OpenTarget }
 
@@ -42,6 +44,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   const data = useData()
   const client = useClient()
   const location = useLocation()
+  const directoryRecents = useStorageOptional() ? useDirectoryRecents() : undefined
   const sessionTabs = useSessionTabs()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
@@ -89,6 +92,10 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   const projectID = () => {
     const current = view()
     return current.type === "worktrees" ? current.projectID : undefined
+  }
+  const worktreeSubpath = () => {
+    const current = view()
+    return current.type === "worktrees" ? current.subpath : undefined
   }
   const [focus, setFocus] = createSignal<OpenTarget>()
   const [creation, setCreation] = createSignal<OpenSelection>()
@@ -206,12 +213,15 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
     const recent = filter().trim() ? sessions() : candidates.slice(0, Math.max(RECENT_LIMIT, attentionCount))
     const sessionOptions = recent.map((session) => {
       const project = data.project.get(session.projectID)
-      const name = projectName(project)
-      const basename = path.basename(session.location.directory)
-      const label =
-        name && session.location.directory !== project?.canonical && name.toLowerCase() !== basename.toLowerCase()
-          ? `${name} · ${basename}`
-          : name || basename
+      const directory = session.location.directory
+      // A worktree session names its checkout after the project, as the session list does.
+      const root = session.subpath ? path.resolve(directory, ...session.subpath.split("/").map(() => "..")) : directory
+      const label = [
+        projectLocationName(project, directory, session.subpath ?? "") ?? path.basename(directory),
+        project && project.canonical !== "/" && root !== project.canonical ? path.basename(root) : undefined,
+      ]
+        .filter(Boolean)
+        .join(" / ")
       const state = attention(session.id)
       const running =
         !state &&
@@ -234,19 +244,47 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
     })
 
     const current = location.ref ?? data.location.default()
+    const activeSub = location.current
+      ? projectSubpath(location.current.project.directory, location.current.directory)
+      : ""
+    const activeCanonicalDir = location.current
+      ? activeSub
+        ? path.join(location.current.project.canonical, activeSub)
+        : location.current.project.canonical
+      : current.directory
+    const sessionList = sessions()
     const projectOptions = data.project
       .list()
       .filter((project) => project.canonical !== "/")
       // Historical project identities can share a checkout. The list is newest-active first.
       .filter((project, index, projects) => projects.findIndex((item) => item.canonical === project.canonical) === index)
-      .map((project) => ({ directory: project.canonical, project }))
+      .flatMap((project) => {
+        const subdirs = [
+          ...(directoryRecents
+            ?.list(project.id)
+            .map((item) => projectSubpath(project.canonical, item.directory))
+            .filter(Boolean) ?? []),
+          ...sessionList
+            .filter(
+              (session) =>
+                session.projectID === project.id && session.subpath && ![".", "/"].includes(session.subpath),
+            )
+            .map((session) => projectSubpath(project.canonical, path.join(project.canonical, session.subpath!)))
+            .filter(Boolean),
+          ...(location.current?.project.id === project.id
+            ? [projectSubpath(location.current.project.directory, location.current.directory)].filter(Boolean)
+            : []),
+        ]
+          .filter((sub, index, list) => list.indexOf(sub) === index)
+          .map((subpath) => ({ directory: path.join(project.canonical, subpath), project, subpath }))
+          .toSorted((a, b) => a.directory.localeCompare(b.directory))
+        return [{ directory: project.canonical, project, subpath: undefined as string | undefined }, ...subdirs]
+      })
       .map((item) => {
-        const title =
-          item.directory === item.project?.canonical
-            ? (projectName(item.project) ?? path.basename(item.directory))
-            : path.basename(item.directory)
+        const name = projectName(item.project) ?? path.basename(item.project.canonical)
+        const title = item.subpath ? `${path.basename(item.subpath)} · ${name}` : name
         const footer = abbreviateHome(item.directory, paths.home)
-        const git = item.project?.vcs === "git"
+        const git = item.project.vcs === "git"
         const width =
           dialogSelectContentWidth(Math.min(dialogWidth("large"), dimensions().width - 2)) -
           stringWidth(title) -
@@ -254,16 +292,16 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
         return {
           title,
           footer: `${truncateFilePath(footer, width)}${git ? " →" : ""}`,
-          searchText: `${footer} ${projectName(item.project) ?? ""}`,
+          searchText: `${footer} ${item.subpath ?? ""} ${projectName(item.project) ?? ""}`,
           value: {
             type: "project",
             directory: item.directory,
-            ...(git ? { projectID: item.project!.id } : {}),
+            ...(git ? { projectID: item.project.id } : {}),
+            ...(item.subpath ? { subpath: item.subpath } : {}),
           } as OpenTarget,
           category: "Projects",
           gutter:
-            item.directory === current.directory ||
-            item.directory === location.current?.project.canonical
+            item.directory === activeCanonicalDir
               ? () => <text fg={theme.text.formfield.selected}>●</text>
               : undefined,
         }
@@ -278,46 +316,46 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
     const project = data.project.get(id)
     if (!project) return []
     const current = location.ref ?? data.location.default()
-    const directories = [
+    const sub = worktreeSubpath()
+    const items = [
       project.canonical,
       ...(worktrees.loading ? [] : (worktrees() ?? [])).map((worktree) => worktree.directory),
     ]
+      .filter((root, index, list) => list.indexOf(root) === index)
+      .map((root) => {
+        const directory = sub ? path.join(root, sub) : root
+        const baseName = projectName(project) ?? path.basename(root)
+        const title =
+          root === project.canonical ? (sub ? `${path.basename(sub)} · ${baseName}` : baseName) : path.basename(root)
+        return { root, directory, title }
+      })
+      .toSorted((a, b) => {
+        if (a.root === project.canonical) return -1
+        if (b.root === project.canonical) return 1
+        if (a.directory === current.directory) return -1
+        if (b.directory === current.directory) return 1
+        return 0
+      })
     const width = Math.max(
       0,
       dialogSelectContentWidth(Math.min(dialogWidth("large"), dimensions().width - 2)) -
-        Math.max(
-          ...directories.map((directory) =>
-            stringWidth(
-              directory === project.canonical
-                ? (projectName(project) ?? path.basename(directory))
-                : path.basename(directory),
-            ),
-          ),
-        ),
+        Math.max(...items.map((item) => stringWidth(item.title))),
     )
-    return directories
-      .filter((directory, index) => directories.indexOf(directory) === index)
-      .toSorted((a, b) => {
-        if (a === project.canonical) return -1
-        if (b === project.canonical) return 1
-        if (a === current.directory) return -1
-        if (b === current.directory) return 1
-        return 0
-      })
-      .map((directory) => {
-        const title =
-          directory === project.canonical
-            ? (projectName(project) ?? path.basename(directory))
-            : path.basename(directory)
-        const footer = truncateFilePath(abbreviateHome(directory, paths.home), width)
-        return {
-          title,
-          footer: footer + " ".repeat(Math.max(0, width - stringWidth(footer))),
-          value: { type: "project", directory } as OpenTarget,
-          gutter:
-            directory === current.directory ? () => <text fg={theme.text.formfield.selected}>●</text> : undefined,
-        }
-      })
+    return items.map((item) => {
+      const footer = truncateFilePath(abbreviateHome(item.directory, paths.home), width)
+      return {
+        title: item.title,
+        footer: footer + " ".repeat(Math.max(0, width - stringWidth(footer))),
+        value: {
+          type: "project",
+          directory: item.directory,
+          projectID: id,
+          ...(sub ? { subpath: sub } : {}),
+        } as OpenTarget,
+        gutter:
+          item.directory === current.directory ? () => <text fg={theme.text.formfield.selected}>●</text> : undefined,
+      }
+    })
   })
 
   return (
@@ -334,7 +372,11 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
               pending = undefined
               restore(previous)
             }}
-            title={projectID() ? `${projectName(data.project.get(projectID()!)) ?? "Project"} / Worktrees` : "Open"}
+            title={
+              projectID()
+                ? `${worktreeSubpath() ? `${path.basename(worktreeSubpath()!)} · ` : ""}${projectName(data.project.get(projectID()!)) ?? "Project"} / Worktrees`
+                : "Open"
+            }
             placeholder={projectID() ? "Search worktrees…" : "Search sessions and projects…"}
             options={projectID() ? worktreeOptions() : options()}
             current={
@@ -392,11 +434,13 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
                         if (target?.type !== "project" || !target.projectID) return
                         projectsSelection = snapshot()
                         restore({
-                          view: { type: "worktrees", projectID: target.projectID },
+                          view: { type: "worktrees", projectID: target.projectID, subpath: target.subpath },
                           filter: "",
                           selected: {
                             type: "project",
                             directory: target.directory,
+                            projectID: target.projectID,
+                            ...(target.subpath ? { subpath: target.subpath } : {}),
                           },
                         })
                       },
@@ -437,6 +481,12 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
                 route.navigate({ type: "session", sessionID: option.value.sessionID })
                 return
               }
+              if (option.value.subpath && option.value.projectID) {
+                const project = data.project.get(option.value.projectID)
+                if (project) {
+                  directoryRecents?.touch(option.value.projectID, path.join(project.canonical, option.value.subpath))
+                }
+              }
               const target = {
                 directory: option.value.directory,
               }
@@ -448,7 +498,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
       >
         <DialogPrompt
           size="large"
-          title={`${projectName(data.project.get(projectID()!)) ?? "Project"} / New worktree`}
+          title={`${worktreeSubpath() ? `${path.basename(worktreeSubpath()!)} · ` : ""}${projectName(data.project.get(projectID()!)) ?? "Project"} / New worktree`}
           placeholder="Worktree name (optional)"
           description={() => <text fg={theme.text.muted}>Leave blank for a random name.</text>}
           busy={creating()}
@@ -457,16 +507,18 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
           onConfirm={(value) => {
             const id = projectID()!
             const previous = creation()
+            const sub = previous?.view.type === "worktrees" ? previous.view.subpath : undefined
             setCreating(true)
             void client.api.worktree
               .create({
                 projectID: id,
                 ...(value.trim() ? { name: value.trim() } : {}),
               })
-              .then((created) => {
+              .then((created) => resolveWorktreeSubdirectory(client.api, created.directory, sub))
+              .then((directory) => {
                 if (closed || creation() !== previous) return
                 const target = {
-                  directory: created.directory,
+                  directory,
                 }
                 dialog.clear()
                 route.navigate({ type: "home", location: target })

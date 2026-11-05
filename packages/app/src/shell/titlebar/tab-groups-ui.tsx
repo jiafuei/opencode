@@ -5,7 +5,6 @@ import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Menu } from "@opencode/ui/menu"
 import { TextInput } from "@opencode/ui/text-input"
-import { displayName } from "@opencode/ui/project-avatar"
 import { uuid } from "@opencode/util/uuid"
 import { useLanguage } from "@/runtime/i18n/language"
 import { Persist, persisted } from "@/runtime/persistence/storage"
@@ -13,6 +12,7 @@ import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
 import { useSettings } from "@/settings/model"
 import { tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
+import { sessionLocationName } from "@/workspaces/paths"
 import {
   applyVerticalDragCommit,
   INITIAL_VERTICAL_DRAG_STATE,
@@ -162,7 +162,7 @@ export const { use: useTabGroups, provider: TabGroupsProvider } = createSimpleCo
             server: tab.server,
             serverLabel,
             projectID: project?.id,
-            projectName: project ? displayName(project) : displayName({ worktree: tab.directory }),
+            projectName: sessionLocationName(project, tab.directory),
             directory: tab.directory,
             active: false,
           }
@@ -185,7 +185,10 @@ export const { use: useTabGroups, provider: TabGroupsProvider } = createSimpleCo
           server: tab.server,
           serverLabel,
           projectID: project?.id,
-          projectName: project ? displayName(project) : directory ? displayName({ worktree: directory }) : undefined,
+          projectName:
+            project || directory
+              ? sessionLocationName(project, directory, session ? (session.subpath ?? "") : undefined)
+              : undefined,
           directory,
           active: false,
         }

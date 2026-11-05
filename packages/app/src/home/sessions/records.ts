@@ -1,9 +1,10 @@
 import type { SessionInfo } from "@opencode/client/promise"
 import type { LocalProject } from "@/shell/state/layout"
-import { displayName } from "@opencode/ui/project-avatar"
 import { compareSessionTime } from "@/shell/layout/helpers"
 import { pathKey } from "@/workspaces/path-key"
+import { sessionLocationName } from "@/workspaces/paths"
 import { getFilename } from "@opencode/util/path"
+import type { ProjectSessionScope } from "./queries"
 
 export type HomeSessionRecord = {
   session: SessionInfo
@@ -17,16 +18,21 @@ export function homeSessionLocation(directory: string, branch?: string) {
 
 export function buildHomeSessionRecords(input: {
   sessions: () => SessionInfo[]
-  projectDirectories: () => string[] | undefined
+  projectScope: () => ProjectSessionScope | undefined
   projects: () => LocalProject[]
   resolveProject?: (session: SessionInfo) => LocalProject | undefined
 }) {
-  const selected = input.projectDirectories()
-  const directories = selected ? new Set(selected.map(pathKey)) : undefined
+  const scope = input.projectScope()
+  const scoped = scope?.project
+  const directories = scope ? new Set(scope.directories.map(pathKey)) : undefined
 
-  const sessions = directories
-    ? input.sessions().filter((session) => directories.has(pathKey(session.location.directory)))
-    : input.sessions()
+  const sessions = scoped
+    ? input
+        .sessions()
+        .filter((session) => session.projectID === scoped.id && (session.subpath ?? "") === scoped.subpath)
+    : directories
+        ? input.sessions().filter((session) => directories.has(pathKey(session.location.directory)))
+        : input.sessions()
 
   return [...new Map(sessions.map((session) => [session.id, session] as const)).values()]
     .sort(compareSessionTime)
@@ -37,7 +43,7 @@ export function buildHomeSessionRecords(input: {
           worktree: session.location.directory,
         }
 
-      return { session, project, projectName: displayName(project) }
+      return { session, project, projectName: sessionLocationName(project, session.location.directory, session.subpath ?? "") }
     })
 }
 

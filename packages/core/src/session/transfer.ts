@@ -14,6 +14,7 @@ import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { Instance } from "../instance/service.js"
 import { Location } from "../location.js"
+import { LocationServiceMap } from "../location-service-map.js"
 import { Project } from "../project.js"
 import { upsertProject } from "../project/sql.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
@@ -72,6 +73,7 @@ const layer = Layer.effect(
         return input.sanitize ? sanitize(data) : data
       }),
       import: Effect.fn("SessionTransfer.import")(function* (input) {
+        const location = LocationServiceMap.canonical(input.location)
         const sessionID = input.data.info.id
         const recorded = yield* db
           .select({ id: SessionTable.id })
@@ -94,12 +96,10 @@ const layer = Layer.effect(
           if (taken) return yield* new MessageConflictError({ sessionID })
         }
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
-        const project = yield* projects.resolve(input.location.directory)
+        const project = yield* projects.resolve(location.directory)
         yield* upsertProject(db, project).pipe(Effect.orDie)
         const importedAt = yield* Clock.currentTimeMillis
-        const subpath = RelativePath.make(
-          path.relative(project.directory, input.location.directory).replaceAll("\\", "/"),
-        )
+        const subpath = RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/"))
         const messages = settled.map((message, index) => {
           const encoded = encodeMessage(message)
           const { id: _, type, ...data } = encoded
@@ -120,7 +120,7 @@ const layer = Layer.effect(
           (yield* SessionBlob.enabledFor(instances, {
             ...input.data.info,
             projectID: project.id,
-            location: input.location,
+            location,
             subpath,
           }))
         yield* bus
@@ -132,7 +132,7 @@ const layer = Layer.effect(
               slug: Slug.create(),
               version: app.version,
               projectID: project.id,
-              location: input.location,
+              location,
               subpath,
               title: input.data.info.title,
               agent: input.data.info.agent,
@@ -141,7 +141,7 @@ const layer = Layer.effect(
               permissions: input.data.info.permissions,
             },
             {
-              location: input.location,
+              location,
               commit: (seq) =>
                 Effect.gen(function* () {
                   if (messages.length > 0) {

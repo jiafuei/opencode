@@ -287,7 +287,7 @@ export function Autocomplete(props: {
     }
   }
 
-  const references = createMemo(() => data.location.reference.list() ?? [])
+  const references = createMemo(() => data.location.reference.list(location.ref) ?? [])
 
   const referenceMatch = createMemo(() => {
     if (store.visible !== "reference") return
@@ -414,7 +414,7 @@ export function Autocomplete(props: {
   })
 
   const agents = createMemo(() => {
-    return (data.location.agent.list() ?? [])
+    return (data.location.agent.list(location.ref) ?? [])
       .filter((agent) => !agent.hidden && agent.mode !== "primary")
       .map(
         (agent): AutocompleteOption => ({

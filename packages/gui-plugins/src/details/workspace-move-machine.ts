@@ -231,7 +231,8 @@ export function workspaceMenuView(
 
   return {
     disabled: state.status !== "idle" || running,
-    showLocal: !sameDirectory(directory, project.worktree),
+    showLocal:
+      !containsDirectory(project.worktree, directory) || others.some((item) => containsDirectory(item, directory)),
     workspaces: others.filter((item) => !sameDirectory(item, current)),
   }
 }
@@ -329,7 +330,7 @@ function step(state: Live, event: Step): WorkspaceMoveTransition {
 
   if (event.type === "session.moved") {
     // The session reached the created worktree some other way, e.g. from another window.
-    if (state.status !== "recovering" || !sameDirectory(state.created.directory, event.directory))
+    if (state.status !== "recovering" || !containsDirectory(state.created.directory, event.directory))
       return { state, effects: NONE }
 
     return { state: idle(state), effects: [{ type: "close-dialog", attempt: state.dialog }] }

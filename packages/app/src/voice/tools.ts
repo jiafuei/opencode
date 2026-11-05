@@ -1,5 +1,6 @@
 import type { SessionInfo, SessionMessageInfo } from "@opencode/client/promise"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { containsDirectory } from "@opencode/util/path"
 import type { ServerCtx } from "@/runtime/server/runtime"
 import { decodeArguments, type ToolCall } from "./protocol"
 import { ReplyWatch } from "./replies"
@@ -139,7 +140,13 @@ export class VoiceTools {
       if (!directory) throw new Error("directory required")
       const projects = await api.project.list({ archived: false }, options)
 
-      if (!projects.some((project) => project.canonical === directory || project.sandboxes.includes(directory)))
+      if (
+        !projects.some(
+          (project) =>
+            containsDirectory(project.canonical, directory) ||
+            project.sandboxes.some((sandbox) => containsDirectory(sandbox, directory)),
+        )
+      )
         return { error: "Directory is not a known project or worktree on this server. No session was created." }
 
       const source = await api.session.get({ sessionID: request.sessionID }, options)

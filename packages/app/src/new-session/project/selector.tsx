@@ -2,6 +2,7 @@ import { type Accessor, createMemo } from "solid-js"
 import { Icon } from "@opencode/ui/icon"
 import { useLanguage } from "@/runtime/i18n/language"
 import { pathKey } from "@/workspaces/path-key"
+import { canonicalSubdirectory, isProjectDirectory } from "@/workspaces/paths"
 
 /** A server listed in the location dialog; the current server gets no tag. */
 export type PromptServer = {
@@ -18,6 +19,8 @@ export type PromptProject = {
   name?: string
   id?: string
   worktree: string
+  /** The subdirectory of `worktree` this entry opens, e.g. a monorepo package; the root when absent. */
+  directory?: string
   vcs?: string
   sandboxes?: string[]
   worktrees?: { directory: string; strategy?: string }[]
@@ -47,12 +50,26 @@ export function createPromptProjectController(input: { controls: Accessor<Prompt
     const controls = input.controls()
     const key = pathKey(controls.directory)
     const projects = controls.available.filter((project) => !project.server || project.server.key === controls.server)
+    const direct = projects.find((project) => pathKey(project.directory ?? project.worktree) === key)
+
+    if (direct) return direct
+
+    const parent =
+      projects.find((project) => !project.directory && isProjectDirectory(project, controls.directory)) ??
+      projects.find((project) => !project.directory && controls.projectID && project.id === controls.projectID) ??
+      projects.find((project) => isProjectDirectory(project, controls.directory)) ??
+      projects.find((project) => controls.projectID && project.id === controls.projectID)
+
+    const canonical = parent && canonicalSubdirectory(parent, controls.directory)
+
+    const sub =
+      canonical && projects.find((item) => item.directory && pathKey(item.directory) === pathKey(canonical))
+
+    if (sub) return sub
 
     return (
-      projects.find(
-        (project) =>
-          pathKey(project.worktree) === key || project.sandboxes?.some((sandbox) => pathKey(sandbox) === key),
-      ) ?? projects.find((project) => controls.projectID && project.id === controls.projectID)
+      projects.find((project) => !project.directory && project.sandboxes?.some((sandbox) => pathKey(sandbox) === key)) ??
+      projects.find((project) => !project.directory && controls.projectID && project.id === controls.projectID)
     )
   }
 
@@ -68,7 +85,9 @@ export function createPromptProjectController(input: { controls: Accessor<Prompt
   const selected = () => current() ?? projects()[0]
 
   const matches = (project: PromptProject, other?: PromptProject) =>
-    !!other && pathKey(other.worktree) === pathKey(project.worktree) && other.server?.key === project.server?.key
+    !!other &&
+    pathKey(other.directory ?? other.worktree) === pathKey(project.directory ?? project.worktree) &&
+    other.server?.key === project.server?.key
 
   return {
     selected,
@@ -85,7 +104,7 @@ export function createPromptProjectController(input: { controls: Accessor<Prompt
     },
     select(project: PromptProject, workspace?: string) {
       if (matches(project, current())) return
-      input.controls().select(project.worktree, project.server?.key, workspace)
+      input.controls().select(project.directory ?? project.worktree, project.server?.key, workspace)
     },
   }
 }

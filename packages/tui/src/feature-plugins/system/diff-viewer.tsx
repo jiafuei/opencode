@@ -107,9 +107,11 @@ function DiffViewer(props: {
   const location = createMemo(
     () => {
       const id = sessionID()
-      return id
-        ? (props.context.data.session.get(id)?.location ?? props.context.data.location.default())
-        : props.context.data.location.default()
+      return (
+        (id ? props.context.data.session.get(id)?.location : undefined) ??
+        props.context.location ??
+        props.context.data.location.default()
+      )
     },
     undefined,
     { equals: (a, b) => a.directory === b.directory },

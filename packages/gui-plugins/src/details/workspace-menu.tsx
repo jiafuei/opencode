@@ -5,7 +5,7 @@ import { Icon } from "@opencode/ui/icon"
 import { Loader } from "@opencode/ui/loader"
 import { Menu } from "@opencode/ui/menu"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
-import { getFilename } from "@opencode/util/path"
+import { comparablePath, getFilename } from "@opencode/util/path"
 import {
   createMemo,
   createRoot,
@@ -361,14 +361,29 @@ function createWorkspaceMoveController(
     effect: Extract<WorkspaceMoveEffect, { type: "run-move" }>,
     signal: AbortSignal,
   ): Promise<WorkspaceMoveEvent> => {
+    const subpath = server.data.session.get(sessionID)?.subpath?.replace(/^[/\\]+/, "")
+    const base = comparablePath(effect.directory)
+    const joined = (base.endsWith("/") ? base : `${base}/`) + subpath
+
+    const destination = subpath
+      ? await server.client.file.list({ location: { directory: effect.directory }, path: subpath }, { signal }).then(
+          () => joined,
+          () => {
+            signal.throwIfAborted()
+
+            return effect.directory
+          },
+        )
+      : effect.directory
+
     // Populate the client cache before the destination session mounts.
-    if (effect.syncLocation) await server.data.location.syncInfo({ directory: effect.directory })
+    if (effect.syncLocation) await server.data.location.syncInfo({ directory: destination })
     signal.throwIfAborted()
 
     // The session may have started running since the user picked the destination.
     if (server.data.session.status(sessionID) === "running") return { type: "move.blocked", attempt: effect.attempt }
 
-    await server.client.session.move({ sessionID, directory: effect.directory }, { signal })
+    await server.client.session.move({ sessionID, directory: destination }, { signal })
 
     return { type: "move.succeeded", attempt: effect.attempt }
   }

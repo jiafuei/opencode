@@ -11,6 +11,7 @@ import { useGlobal } from "@/runtime/server/runtime"
 import { useSettingsSurface } from "@/settings/surface"
 import { errorMessage } from "@/shell/layout/helpers"
 import { showToast } from "@/shell/notifications/toast"
+import { projectSessionScope } from "@/home/sessions/queries"
 import type { LocalProject } from "@/shell/state/layout"
 import { createProjectSessionActions } from "@/shell/tabs/project-sessions"
 import {
@@ -54,8 +55,6 @@ export function createProjectActions() {
 
     return true
   }
-
-  const directories = (project: LocalProject) => [project.worktree, ...(project.sandboxes ?? [])]
 
   const currentPath = () => location.pathname + location.search
   const [importState, setImportState] = createSignal(INITIAL_PROJECT_IMPORT_STATE)
@@ -133,7 +132,7 @@ export function createProjectActions() {
       })
 
     if (effect.type === "session.open")
-      return sessions.openProjectSession(effect.target.conn, effect.target.worktree, effect.session)
+      return sessions.openProjectSession(effect.target.conn, effect.session)
     untrack(() => global.serverCtx(ServerConnection.key(effect.target.conn)))?.data.session.remember(effect.session)
   }
 
@@ -148,7 +147,7 @@ export function createProjectActions() {
     const api = ctx.sdk.api.experimental.session
 
     // SAFETY: the import endpoint validates the transcript, including exports written by earlier releases.
-    return api.import({ ...data, location: { directory: target.worktree } } as Parameters<typeof api.import>[0])
+    return api.import({ ...data, location: { directory: target.directory } } as Parameters<typeof api.import>[0])
   }
 
   onCleanup(() => dispatchImport({ type: "disposed" }))
@@ -165,7 +164,7 @@ export function createProjectActions() {
     importSession(conn: ServerConnection.Any, project: LocalProject) {
       dispatchImport({
         type: "import.requested",
-        target: { conn, worktree: project.worktree, originPath: currentPath() },
+        target: { conn, directory: project.directory ?? project.worktree, originPath: currentPath() },
       })
     },
     edit(conn: ServerConnection.Any, project: LocalProject) {
@@ -174,12 +173,22 @@ export function createProjectActions() {
     hasUnread(conn: ServerConnection.Any, project: LocalProject) {
       const notification = global.serverCtx(ServerConnection.key(conn))?.notification
 
-      return !!notification && directories(project).some((directory) => notification.project.hasUnread(directory))
+      if (!notification) return false
+      const scope = projectSessionScope(project)
+
+      if (scope.project) return notification.project.hasUnreadScope(scope.project.id, scope.project.subpath)
+
+      return scope.directories.some((directory) => notification.project.hasUnread(directory))
     },
     clearNotifications(conn: ServerConnection.Any, project: LocalProject) {
       const notification = global.serverCtx(ServerConnection.key(conn))?.notification
 
-      directories(project).forEach((directory) => notification?.project.markViewed(directory))
+      if (!notification) return
+      const scope = projectSessionScope(project)
+
+      if (scope.project) return notification.project.markScopeViewed(scope.project.id, scope.project.subpath)
+
+      scope.directories.forEach((directory) => notification.project.markViewed(directory))
     },
     hide: (conn: ServerConnection.Any, project: LocalProject) =>
       global.serverCtx(ServerConnection.key(conn))?.projects.hide(project),

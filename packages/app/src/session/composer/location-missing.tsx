@@ -8,7 +8,9 @@ import { useWorktreeDialog } from "@/new-session/location/dialog"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useData, useServer } from "@/runtime/server/current"
 import { showToast } from "@/shell/notifications/toast"
+import { containsDirectory } from "@opencode/util/path"
 import { createWorktree } from "@/workspaces/create"
+import { joinSubdirectory, projectSubdirectory } from "@/workspaces/paths"
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import {
   createLocationMissingState,
@@ -56,8 +58,10 @@ export function SessionLocationMissing(props: { sessionID: string; projectID: st
       })
 
     if (effect.type === "move.run") {
+      const current = untrack(machine)
+      const preserveSubpath = current.status === "moving" && current.source === "worktree"
       // Creating the worktree is not aborted on unmount: cutting it off kills the project's setup script midway.
-      void moveSession(effect.directory).then(
+      void moveSession(effect.directory, preserveSubpath).then(
         () => dispatch({ type: "move.succeeded", attempt: effect.attempt }),
         (error) => dispatch({ type: "move.failed", attempt: effect.attempt, error, dialogOpen: !!dialog.active }),
       )
@@ -91,11 +95,34 @@ export function SessionLocationMissing(props: { sessionID: string; projectID: st
     })
   }
 
-  const moveSession = async (directory: string | undefined) => {
+  const subpath = () => {
+    const stored = data.session.get(props.sessionID)?.subpath
+
+    if (stored) return stored.replace(/^\/+/, "")
+    const current = project()
+
+    if (!current) return ""
+    const root = [current.canonical, ...current.sandboxes].find((item) => containsDirectory(item, props.directory))
+
+    return root ? projectSubdirectory(root, props.directory).replace(/^\/+/, "") : ""
+  }
+
+  const resolveSubpath = (root: string) => {
+    const path = subpath()
+
+    if (!path) return Promise.resolve(root)
+
+    return server.ctx.sdk.api.file.list({ location: { directory: root }, path }).then(
+      () => joinSubdirectory(root, `/${path}`),
+      () => root,
+    )
+  }
+
+  const moveSession = async (directory: string | undefined, preserveSubpath: boolean) => {
     // The missing worktree cannot resolve its own Location, so create from the project's saved checkout.
     const current = project()
 
-    const destination =
+    const root =
       directory ??
       (current &&
         (await createWorktree({
@@ -106,7 +133,9 @@ export function SessionLocationMissing(props: { sessionID: string; projectID: st
         })))
 
     // The project has not loaded yet, so there is no checkout to create the worktree from.
-    if (!destination) throw new Error(language.t("common.requestFailed"))
+    if (!root) throw new Error(language.t("common.requestFailed"))
+
+    const destination = preserveSubpath ? await resolveSubpath(root) : root
     await server.ctx.sdk.api.session.move({ sessionID: props.sessionID, directory: destination })
     // Read the moved session now, so the notice gives way even when the server's event lags.
     await data.session.sync(props.sessionID).catch(() => undefined)
@@ -127,8 +156,14 @@ export function SessionLocationMissing(props: { sessionID: string; projectID: st
     const current = project()
 
     if (!current) return
+    const path = subpath()
     openWorktrees({
-      project: { ...current, worktree: current.canonical, worktrees: server.ctx.sync.worktrees.cached(current.id) },
+      project: {
+        ...current,
+        worktree: current.canonical,
+        directory: path ? joinSubdirectory(current.canonical, `/${path}`) : undefined,
+        worktrees: server.ctx.sync.worktrees.cached(current.id),
+      },
       omit: props.directory,
       onSelect: (value) => {
         // "create" moves into a new worktree; "main" is the project's own checkout.

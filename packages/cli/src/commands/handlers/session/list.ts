@@ -1,7 +1,9 @@
 import { OpenCode, type SessionInfo } from "@opencode/client"
 import { Service } from "@opencode/client/effect/service"
+import { Project } from "@opencode/schema/project"
 import { Effect, Option, Stream } from "effect"
 import { EOL } from "node:os"
+import path from "node:path"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
@@ -16,11 +18,17 @@ const handler = Effect.fn("cli.session.list")(function* (
     try: (signal) => client.location.get({ location: { directory: process.cwd() } }, { signal }),
     catch: (cause) => cause,
   })
+  const subpath = path.relative(location.project.directory, location.directory).replaceAll("\\", "/")
   const page = yield* Effect.tryPromise({
     try: (signal) =>
       client.session.list(
         {
-          project: location.project.id,
+          ...(location.project.id === Project.ID.global
+            ? { directory: location.directory }
+            : {
+                project: location.project.id,
+                ...(!subpath.startsWith("..") && !path.isAbsolute(subpath) ? { subpath } : {}),
+              }),
           parentID: null,
           order: "desc",
           limit: Option.getOrElse(input.maxCount, () => 100),

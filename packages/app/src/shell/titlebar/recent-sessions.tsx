@@ -11,7 +11,6 @@ import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/
 import { Loader } from "@opencode/ui/loader"
 import { Icon } from "@opencode/ui/icon"
 import { Menu } from "@opencode/ui/menu"
-import { displayName } from "@opencode/ui/project-avatar"
 import { Schema } from "effect"
 import { batch, createEffect, createMemo, onCleanup, Show, startTransition, untrack, type JSX } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -31,6 +30,7 @@ import { errorMessage } from "@/shell/layout/helpers"
 import { sessionStatus, useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { pathKey } from "@/workspaces/path-key"
+import { canonicalSubdirectory, sessionLocationName } from "@/workspaces/paths"
 import { showToast } from "@/shell/notifications/toast"
 import { setSidebarUnread } from "@/shell/sidebar-peek"
 import { useLayout } from "@/shell/state/layout"
@@ -641,6 +641,10 @@ export function RecentSessions(
       candidates().map((item): RecentViewRow & { item: RecentSession } => {
         const project = ctxOf(item)?.projects.forSession(item.session)
 
+        const targetDir = project
+          ? (canonicalSubdirectory(project, item.session.location.directory) ?? project.worktree)
+          : undefined
+
         return {
           key: item.key,
           item,
@@ -648,9 +652,13 @@ export function RecentSessions(
           updated: item.session.time.updated ?? item.session.time.created,
           created: item.session.time.created,
           status: statusOf(item),
-          project: project
-            ? { key: `${item.server}\u0000${pathKey(project.worktree)}`, label: displayName(project) }
-            : undefined,
+          project:
+            project && targetDir
+              ? {
+                  key: `${item.server}\u0000${pathKey(targetDir)}`,
+                  label: sessionLocationName(project, item.session.location.directory, item.session.subpath ?? ""),
+                }
+              : undefined,
           server: item.server,
         }
       }),
@@ -850,8 +858,6 @@ export function RecentSessions(
     if (!ctx) return
 
     const current = ctx.data.session.get(item.session.id) ?? item.session
-    const directory = ctx.projects.forSession(current)?.worktree ?? current.location.directory
-
     void ctx.data.session.message.sync(current.id).catch((cause) => {
       if (!isSessionNotFoundError(cause)) return
 
@@ -862,7 +868,7 @@ export function RecentSessions(
     void startTransition(() => {
       tabs.select(tabs.addSessionTab({ server: ServerConnection.Key.make(item.server), sessionId: current.id }))
       ctx.data.session.remember(current)
-      ctx.projects.touch(directory)
+      ctx.projects.touch(current.location.directory, ctx.projects.forSession(current)?.worktree)
     })
   }
 

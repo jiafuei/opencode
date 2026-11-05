@@ -211,7 +211,7 @@ export function locationDialogView(state: LocationDialogState) {
 }
 
 export function projectEntryID(project: PromptProject) {
-  return `project:${project.server?.key ?? ""}:${project.worktree}`
+  return `project:${project.server?.key ?? ""}:${project.directory ?? project.worktree}`
 }
 
 function enter(

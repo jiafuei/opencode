@@ -7,6 +7,7 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { useServer } from "@/runtime/server/current"
 import { ServerConnection } from "@/runtime/server/registry"
 import type { LocalProject } from "@/shell/state/layout"
+import { projectSessionScope } from "@/home/sessions/queries"
 import { fileManagerApp } from "@/home/projects/file-manager"
 import { useRevealProject } from "@/home/projects/reveal"
 import { pathKey } from "@/workspaces/path-key"
@@ -27,15 +28,23 @@ export const ProjectOptions: Component<{
   const revealProject = useRevealProject()
   const context = useServer().ctx
 
-  const directories = () => [props.project.worktree, ...(props.project.sandboxes ?? [])]
-
   const added = () =>
     context.projects.used().some((project) => pathKey(project.worktree) === pathKey(props.project.worktree))
 
-  const hasUnread = () => directories().some((directory) => context.notification.project.hasUnread(directory))
+  const hasUnread = () => {
+    const scope = projectSessionScope(props.project)
+
+    if (scope.project) return context.notification.project.hasUnreadScope(scope.project.id, scope.project.subpath)
+
+    return scope.directories.some((directory) => context.notification.project.hasUnread(directory))
+  }
 
   const clearNotifications = () => {
-    directories().forEach((directory) => context.notification.project.markViewed(directory))
+    const scope = projectSessionScope(props.project)
+
+    if (scope.project) return context.notification.project.markScopeViewed(scope.project.id, scope.project.subpath)
+
+    scope.directories.forEach((directory) => context.notification.project.markViewed(directory))
   }
 
   const addProject = () => {

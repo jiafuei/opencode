@@ -20,16 +20,17 @@ export function createComposerProjectControls(props: { draftId: string; worktree
   const projectServer = () => serverSDK.server
   const projectServerCtx = useServer().ctx
 
-  // Every server project, one per directory, marked as used by this client or not; the selector orders them.
+  // Every server project, one per directory, marked as used by this client or not; the selector orders them. Used
+  // projects bring their subdirectory entries. A hidden root lists as unused, so picking it lists it again.
   const listed = (ctx: ServerCtx, server?: PromptServer) => {
-    const used = ctx.projects.used()
-    const ids = new Set(used.map((project) => project.id))
+    const entries = ctx.projects.entries()
+    const roots = new Set(entries.flatMap((entry) => (entry.directory ? [] : [entry.id])))
 
     return [
-      ...used.map((project) => ({ ...project, used: true, server })),
+      ...entries.map((project) => ({ ...project, used: true, server })),
       ...ctx.projects
         .unique()
-        .filter((project) => !ids.has(project.id))
+        .filter((project) => !roots.has(project.id))
         .map((project) => ({ ...project, used: false, server })),
     ]
   }

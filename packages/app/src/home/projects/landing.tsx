@@ -1,5 +1,4 @@
 import { Button } from "@opencode/ui/button"
-import { displayName } from "@opencode/ui/project-avatar"
 import { uuid } from "@opencode/util/uuid"
 import { Navigate, useLocation } from "@solidjs/router"
 import { Show, untrack } from "solid-js"
@@ -8,6 +7,7 @@ import { useServers } from "@/runtime/server/registry"
 import { SessionPanelFrame, SessionRouteFrame } from "@/session/session-frame"
 import { tabHref, useTabs } from "@/shell/tabs/tabs"
 import type { LayoutRoute } from "@/shell/state/layout"
+import { projectEntryName } from "@/workspaces/paths"
 import { useProjectBrowser } from "./browse"
 import { useProjectStart } from "./start"
 
@@ -53,7 +53,7 @@ function EmptyProjects() {
             <Show when={action.target().project}>
               {(project) => (
                 <>
-                  <bdi>{displayName(project())}</bdi>
+                  <bdi>{projectEntryName(project())}</bdi>
                   <span aria-hidden="true"> · </span>
                 </>
               )}

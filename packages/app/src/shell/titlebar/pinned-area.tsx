@@ -170,7 +170,7 @@ export const { use: usePins, provider: PinsProvider } = createSimpleContext({
       void startTransition(() => {
         tabs.select(tabs.addSessionTab({ server: ServerConnection.Key.make(ref.server), sessionId: ref.sessionId }))
 
-        if (ctx && info) ctx.projects.touch(ctx.projects.forSession(info)?.worktree ?? info.location.directory)
+        if (ctx && info) ctx.projects.touch(info.location.directory, ctx.projects.forSession(info)?.worktree)
       })
     }
 

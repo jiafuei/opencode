@@ -20,7 +20,7 @@ describe("buildHomeSessionRecords", () => {
   test("includes sessions outside added projects when unfiltered", () => {
     const records = buildHomeSessionRecords({
       sessions: () => sessions,
-      projectDirectories: () => undefined,
+      projectScope: () => undefined,
       projects: () => [opened],
     })
 
@@ -31,7 +31,7 @@ describe("buildHomeSessionRecords", () => {
   test("filters sessions when a project is selected", () => {
     const records = buildHomeSessionRecords({
       sessions: () => sessions,
-      projectDirectories: () => ["/repo/a"],
+      projectScope: () => ({ directories: ["/repo/a"] }),
       projects: () => [opened],
     })
 
@@ -41,7 +41,7 @@ describe("buildHomeSessionRecords", () => {
   test("labels a worktree session with its project before that project's inventory has loaded", () => {
     const records = buildHomeSessionRecords({
       sessions: () => [session("w", "/repo/a/.worktrees/feature", "project-a")],
-      projectDirectories: () => undefined,
+      projectScope: () => undefined,
       projects: () => [{ ...opened, name: "Project A" }],
     })
 
@@ -54,7 +54,7 @@ describe("buildHomeSessionRecords", () => {
 
     const records = buildHomeSessionRecords({
       sessions: () => [session("g", "/Users/dev/lol-parser", "global")],
-      projectDirectories: () => undefined,
+      projectScope: () => undefined,
       projects: () => [global],
     })
 
@@ -67,7 +67,7 @@ describe("buildHomeSessionRecords", () => {
 
     const records = buildHomeSessionRecords({
       sessions: () => [session("n", "/repo/a/packages/app", "project-a")],
-      projectDirectories: () => undefined,
+      projectScope: () => undefined,
       projects: () => [opened, nested],
     })
 
@@ -82,7 +82,7 @@ describe("buildHomeSessionRecords", () => {
 
     const records = buildHomeSessionRecords({
       sessions: () => [at("ses_z", 2), at("ses_old", 1), at("ses_a", 2)],
-      projectDirectories: () => undefined,
+      projectScope: () => undefined,
       projects: () => [opened],
     })
 

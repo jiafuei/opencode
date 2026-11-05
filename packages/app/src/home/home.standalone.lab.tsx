@@ -108,6 +108,7 @@ function HomeLab(props: HomeArgs) {
     },
     project: {
       list: visible,
+      entries: visible,
       forServer: visible,
       selected,
       newSession: () => selected() ?? visible()[0],
@@ -122,7 +123,7 @@ function HomeLab(props: HomeArgs) {
       },
       openNewSession: () => setActivity(`New session in ${selected()?.name ?? visible()[0]?.name}`),
       openProjectNewSession: (_, path) => setActivity(`New session in ${path}`),
-      openProjectSession: (_, _path, session) => setActivity(`Opened ${session.title}`),
+      openProjectSession: (_, session) => setActivity(`Opened ${session.title}`),
     },
   }
 
@@ -131,10 +132,10 @@ function HomeLab(props: HomeArgs) {
   const records = createMemo(() =>
     buildHomeSessionRecords({
       sessions: () => (state.scenario === "populated" ? state.sessions : []),
-      projectDirectories: () => {
+      projectScope: () => {
         const project = selected()
 
-        return project && [project.worktree, ...project.sandboxes]
+        return project && { directories: [project.worktree, ...project.sandboxes] }
       },
       projects: visible,
     }),

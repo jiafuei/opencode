@@ -43,7 +43,7 @@ import { Locale } from "../util/locale"
 import { TabPulse, unreadGlowIntensity } from "./tab-pulse"
 import { tint } from "../theme/color"
 import { SESSION_SIDEBAR_WIDTH, SESSION_TABS_COMPACT_BREAKPOINT } from "../ui/layout"
-import { projectName } from "../util/project"
+import { projectLocationName } from "../util/project"
 import { stringWidth } from "../util/string-width"
 import { marqueeCycleWidth, marqueeOverflows, marqueeTextParts } from "../util/marquee"
 import { useDialog } from "../ui/dialog"
@@ -585,7 +585,7 @@ function VerticalSessionTabs(props: {
     const vcs = session ? data?.location.vcs.info(session.location) : undefined
     const location = session ? data?.location.info(session.location) : undefined
     return sessionTabDetail(
-      projectName(project, session?.location.directory) ?? "",
+      projectLocationName(project, session?.location.directory, session?.subpath ?? "") ?? "",
       vcs?.branch.current,
       vcs?.branch.default,
       !!location && location.project.directory !== location.project.canonical,

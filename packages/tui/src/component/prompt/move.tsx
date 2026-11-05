@@ -8,6 +8,7 @@ import { DialogWorkspaces, type WorkspaceSelection } from "../dialog-workspaces"
 import { useData } from "../../context/data"
 import { useLocation } from "../../context/location"
 import { useRoute } from "../../context/route"
+import { projectSubpath, resolveWorktreeSubdirectory } from "../../util/project"
 
 export function usePromptMove(input: { projectID: () => string | undefined; sessionID: () => string | undefined }) {
   const dialog = useDialog()
@@ -38,12 +39,13 @@ export function usePromptMove(input: { projectID: () => string | undefined; sess
       if (!data.location.info(location)) await data.location.syncInfo(location)
       const project = data.location.info(location)?.project
       if (!project) throw new Error("Unable to determine current project")
+      const sub = projectSubpath(project.directory, location.directory)
       const result = await client.api.worktree.create({
         projectID: project.id,
         name,
       })
-      const directory = result.directory
-      if (!directory) throw new Error("No worktree directory returned")
+      if (!result.directory) throw new Error("No worktree directory returned")
+      const directory = await resolveWorktreeSubdirectory(client.api, result.directory, sub)
 
       // Seed the location store before optimistic session creation mounts the
       // destination. A raw read initializes the server location but leaves the

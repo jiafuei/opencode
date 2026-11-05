@@ -21,7 +21,9 @@ import { useServer } from "@/runtime/server/current"
 import { inferHomeDirectory } from "@/runtime/server/global-sync/bootstrap"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection, serverName, useServers } from "@/runtime/server/registry"
+import type { ProjectEntry } from "@/runtime/server/types"
 import { pathKey } from "@/workspaces/path-key"
+import { projectEntryName } from "@/workspaces/paths"
 import type { LocationRef } from "@opencode/client/promise"
 import {
   absoluteTreePath,
@@ -146,12 +148,12 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
   const recentProjects = createMemo(() => {
     if ((props.mode ?? "directory") !== "directory") return []
     const seen = new Set<string>()
-    const items = [...serverCtx.projects.list(), ...sync.data.project]
+    const items: ProjectEntry[] = [...serverCtx.projects.entries(), ...serverCtx.projects.list(), ...sync.data.project]
 
     return items
       .filter((project) => {
         if (!project.worktree || project.id === "global") return false
-        const key = pathKey(project.worktree)
+        const key = pathKey(project.directory ?? project.worktree)
 
         if (seen.has(key)) return false
         seen.add(key)
@@ -740,25 +742,26 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
           <div class="directory-picker-recent" aria-label={language.t("dialog.directory.recent")} role="group">
             <For each={recentProjects().slice(0, 3)}>
               {(project) => {
-                const name = () => displayName(project)
-                const shortPath = () => shortenPickerRecentPath(project.worktree, home())
+                const directory = () => project.directory ?? project.worktree
+                const name = () => projectEntryName(project)
+                const shortPath = () => shortenPickerRecentPath(directory(), home())
 
                 return (
                   <Tooltip
                     placement="top"
-                    value={<bdi dir="ltr">{displayPickerPath(project.worktree, "", home())}</bdi>}
+                    value={<bdi dir="ltr">{displayPickerPath(directory(), "", home())}</bdi>}
                   >
                     <Button
                       size="small"
                       variant="neutral"
                       class="directory-picker-recent-item"
                       aria-label={language.t("dialog.directory.recentProject", { name: name(), path: shortPath() })}
-                      onClick={() => choose(project.worktree)}
+                      onClick={() => choose(directory())}
                     >
                       <ProjectAvatar
                         class="shrink-0"
                         aria-hidden="true"
-                        fallback={name()}
+                        fallback={displayName(project)}
                         src={getProjectAvatarSource(project.id, project.icon)}
                         variant={getProjectAvatarVariant(project.icon?.color)}
                         generated={getProjectAvatarGenerated(project)}
@@ -778,8 +781,9 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
                   <Menu.Content class="directory-picker-recent-menu">
                     <For each={recentProjects().slice(3)}>
                       {(project) => {
-                        const name = () => displayName(project)
-                        const shortPath = () => shortenPickerRecentPath(project.worktree, home())
+                        const directory = () => project.directory ?? project.worktree
+                        const name = () => projectEntryName(project)
+                        const shortPath = () => shortenPickerRecentPath(directory(), home())
 
                         return (
                           <Menu.Item
@@ -787,12 +791,12 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
                               name: name(),
                               path: shortPath(),
                             })}
-                            onSelect={() => choose(project.worktree)}
+                            onSelect={() => choose(directory())}
                           >
                             <ProjectAvatar
                               class="shrink-0"
                               aria-hidden="true"
-                              fallback={name()}
+                              fallback={displayName(project)}
                               src={getProjectAvatarSource(project.id, project.icon)}
                               variant={getProjectAvatarVariant(project.icon?.color)}
                               generated={getProjectAvatarGenerated(project)}

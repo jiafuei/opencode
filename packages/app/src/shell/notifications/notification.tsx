@@ -296,6 +296,17 @@ export function createServerNotificationState(input: {
           !session.parentID && session.time.archived === undefined && session.location.directory === directory,
       )
 
+  const scopeRoots = (projectID: string, subpath: string) =>
+    input.data.session
+      .list()
+      .filter(
+        (session) =>
+          !session.parentID &&
+          session.time.archived === undefined &&
+          session.projectID === projectID &&
+          (session.subpath ?? "") === subpath,
+      )
+
   const view = (sessionID: string) => {
     const root = input.data.session.root(sessionID)
     const session = input.data.session.get(root)
@@ -528,6 +539,12 @@ export function createServerNotificationState(input: {
       },
       markViewed(directory: string) {
         roots(directory).forEach((session) => read(session.id))
+      },
+      hasUnreadScope(projectID: string, subpath: string) {
+        return scopeRoots(projectID, subpath).some((session) => unread(session))
+      },
+      markScopeViewed(projectID: string, subpath: string) {
+        scopeRoots(projectID, subpath).forEach((session) => read(session.id))
       },
     },
   }

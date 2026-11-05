@@ -11,6 +11,7 @@ import { useLayout } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { sessionBusy, sessionRequests, type SessionRequests } from "@/shell/layout/project-avatar-state"
 import { pathKey } from "@/workspaces/path-key"
+import { isWorkspaceDirectory } from "@/workspaces/paths"
 import { parseHomeSessionIndex } from "@/home/sessions/index"
 import { mergeRootSessionIndex } from "@/runtime/server/session-index"
 import {
@@ -451,7 +452,6 @@ export function createSessionInbox(options: { archived?: boolean } = {}) {
   }
 
   const open = (entry: InboxEntry) => {
-    const directory = entry.ctx.projects.forSession(entry.session)?.worktree ?? entry.session.location.directory
     void entry.ctx.data.session.message.sync(entry.session.id).catch((error) => {
       if (isSessionNotFoundError(error)) forget(entry.conn, entry.session.id)
     })
@@ -459,7 +459,10 @@ export function createSessionInbox(options: { archived?: boolean } = {}) {
     void startTransition(() => {
       tabs.select({ type: "session", server: entry.server, sessionId: entry.session.id })
       entry.ctx.data.session.remember(entry.ctx.data.session.get(entry.session.id) ?? entry.session)
-      entry.ctx.projects.touch(directory)
+      entry.ctx.projects.touch(
+        entry.session.location.directory,
+        entry.ctx.projects.forSession(entry.session)?.worktree,
+      )
     })
   }
 
@@ -587,7 +590,5 @@ function locationKey(entry: InboxEntry) {
 }
 
 export function inboxInWorktree(entry: InboxEntry) {
-  const root = entry.ctx.projects.forSession(entry.session)?.worktree
-
-  return !!root && pathKey(root) !== pathKey(entry.session.location.directory)
+  return isWorkspaceDirectory(entry.ctx.projects.forSession(entry.session), entry.session.location.directory)
 }

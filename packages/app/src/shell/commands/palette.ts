@@ -1,4 +1,3 @@
-import { getFilename } from "@opencode/util/path"
 import type { Project } from "@/runtime/server/types"
 import type { SessionInfo } from "@opencode/client/promise"
 import { useDialog } from "@opencode/ui/context/dialog"
@@ -12,8 +11,8 @@ import { useLanguage } from "@/runtime/i18n/language"
 import type { LocalProject } from "@/shell/state/layout"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useTabs } from "@/shell/tabs/tabs"
-import { displayName } from "@opencode/ui/project-avatar"
 import { projectForSession } from "@/shell/layout/helpers"
+import { sessionLocationName } from "@/workspaces/paths"
 import { mergeRootSessionIndex } from "@/runtime/server/session-index"
 import { usePluginHost } from "@/runtime/plugin/host"
 import { usePluginAttachment } from "@/runtime/plugin/host-apis"
@@ -183,9 +182,8 @@ export function createCommandPaletteModel() {
       if (!item.sessionID || !item.server) return
       const sessionID = item.sessionID
       const server = item.server
-      const directory = item.project?.worktree ?? item.directory
 
-      if (directory) global.serverCtx(server)?.projects.touch(directory)
+      if (item.directory) global.serverCtx(server)?.projects.touch(item.directory, item.project?.worktree)
       void startTransition(() => {
         appTabs.select(appTabs.addSessionTab({ server, sessionId: sessionID }))
       })
@@ -352,7 +350,7 @@ export function createServerSessionEntries(props: {
           id: `session:${props.server}:${session.id}`,
           type: "session" as const,
           title: session.title || props.untitled(),
-          description: project ? displayName(project) : getFilename(session.location.directory),
+          description: sessionLocationName(project, session.location.directory, session.subpath ?? ""),
           category,
           directory: session.location.directory,
           sessionID: session.id,

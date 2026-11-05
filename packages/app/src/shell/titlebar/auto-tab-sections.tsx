@@ -2,15 +2,17 @@ import { Schema } from "effect"
 import { createEffect, createMemo, mapArray, Show } from "solid-js"
 import { ActivityRing } from "@opencode/ui/activity-ring"
 import { Icon } from "@opencode/ui/icon"
-import { displayName } from "@opencode/ui/project-avatar"
 import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
+import type { ProjectEntry } from "@/runtime/server/types"
 import { useSettings } from "@/settings/model"
 import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
 import { ProjectIcon } from "@/shell/layout/project-icon"
 import { tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
+import { pathKey } from "@/workspaces/path-key"
+import { canonicalSubdirectory, projectEntryName } from "@/workspaces/paths"
 import { autoTabGroups, groupedTabOrder } from "./auto-tab-groups"
 import type { TabStripSection } from "./tab-strip"
 
@@ -36,22 +38,37 @@ export function createAutoTabSections(input: {
   const connOf = (server: string | undefined) =>
     global.servers.list().find((conn) => ServerConnection.key(conn) === server)
 
-  const projectOf = (tab: Tab) => {
+  const projectEntryForTab = (tab: Tab): { key: string; project: ProjectEntry } | undefined => {
     const ctx = global.serverCtx(tab.server)
 
-    if (tab.type === "draft") return ctx?.projects.forDirectory(tab.directory)
-    const session = ctx?.data.session.get(tab.sessionId)
+    if (!ctx) return
 
-    if (session) return ctx?.projects.forSession(session)
-    const directory = tabs.info[tabKey(tab)]?.directory
+    const directory =
+      tab.type === "draft"
+        ? tab.directory
+        : (ctx.data.session.get(tab.sessionId)?.location.directory ?? tabs.info[tabKey(tab)]?.directory)
 
-    return directory ? ctx?.projects.forDirectory(directory) : undefined
+    const session = tab.type === "session" ? ctx.data.session.get(tab.sessionId) : undefined
+
+    const project = session
+      ? ctx.projects.forSession(session)
+      : directory
+        ? ctx.projects.forDirectory(directory)
+        : undefined
+
+    if (!project) return
+    const sub = directory ? canonicalSubdirectory(project, directory) : undefined
+
+    return {
+      key: sub ? `${project.id}\0${pathKey(sub)}` : project.id,
+      project: sub ? { ...project, directory: sub } : project,
+    }
   }
 
   const items = createMemo(() =>
     tabs.visible
       .filter((tab) => !input.hidden(tab))
-      .map((tab) => ({ tab, server: tab.server, project: projectOf(tab)?.id })),
+      .map((tab) => ({ tab, server: tab.server, project: projectEntryForTab(tab)?.key })),
   )
 
   const group = (collapsed: Readonly<Record<string, boolean>>) =>
@@ -87,17 +104,26 @@ export function createAutoTabSections(input: {
       const value = group()
 
       if (!value?.project || !value.server) return
+      const tab = value.allTabs[0]
 
-      return global
+      if (tab) return projectEntryForTab(tab)?.project
+
+      const sep = value.project.indexOf("\0")
+      const id = sep === -1 ? value.project : value.project.slice(0, sep)
+      const dir = sep === -1 ? undefined : value.project.slice(sep + 1)
+
+      const found = global
         .serverCtx(value.server)
         ?.projects.list()
-        .find((item) => item.id === value.project)
+        .find((item) => item.id === id)
+
+      return found && dir ? { ...found, directory: dir } : found
     }
 
     const label = () => {
       const value = project()
 
-      if (value) return displayName(value)
+      if (value) return projectEntryName(value)
       const conn = connOf(group()?.server)
 
       return conn ? servers.label(conn) : (group()?.project ?? group()?.server)

@@ -20,11 +20,10 @@ export function DialogSessionSearch() {
     if (dialog.closing || !item?.sessionID || !item.server) return
 
     const { server, sessionID } = item
-    const directory = item.project?.worktree ?? item.directory
 
     dialog.close(layer?.id)
 
-    if (directory) global.serverCtx(server)?.projects.touch(directory)
+    if (item.directory) global.serverCtx(server)?.projects.touch(item.directory, item.project?.worktree)
     void startTransition(() => tabs.select(tabs.addSessionTab({ server, sessionId: sessionID })))
   }
 

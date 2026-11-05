@@ -6,19 +6,20 @@ import type { SessionInfo } from "@opencode/client/promise"
 import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
-import { displayName } from "@opencode/ui/project-avatar"
 import { homeSessionsQuery } from "@/home/sessions/queries"
 import { useLanguage } from "@/runtime/i18n/language"
 import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useGlobal, type ServerCtx } from "@/runtime/server/runtime"
-import type { Project } from "@/runtime/server/types"
+import type { Project, ProjectEntry } from "@/runtime/server/types"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { sessionStatus } from "@/shell/layout/project-avatar-state"
 import { ProjectIcon } from "@/shell/layout/project-icon"
 import { createProjectSessionActions } from "@/shell/tabs/project-sessions"
 import { tabKey, useTabs, type SessionTab, type Tab } from "@/shell/tabs/tabs"
+import { pathKey } from "@/workspaces/path-key"
+import { canonicalSubdirectory, joinSubdirectory, projectEntryName, projectSubdirectory } from "@/workspaces/paths"
 import { ProjectSessionRow } from "./project-session-row"
 import { isSidebarSessionActivity, mergeSidebarSessions } from "./sidebar-sessions"
 import type { TabStripLeading, TabStripSection } from "./tab-strip"
@@ -70,7 +71,7 @@ type Row = SidebarRow & {
   conn: ServerConnection.Any | undefined
   tab: Tab | undefined
   session: SessionInfo | undefined
-  project: Project | undefined
+  project: ProjectEntry | undefined
 }
 
 type SectionFooter = { type: "group" | "row"; key: string }
@@ -192,6 +193,16 @@ export function SidebarCustomized(props: {
 
   const sessionRowKey = (server: string, sessionID: string) => `${server}\u0000${sessionID}`
 
+  const projectEntry = (project: Project | undefined, directory: string | undefined) => {
+    if (!project) return
+    const sub = directory ? canonicalSubdirectory(project, directory) : undefined
+
+    return {
+      key: sub ? `${project.id}\0${pathKey(sub)}` : project.id,
+      project: sub ? { ...project, directory: sub } : project,
+    }
+  }
+
   const rows = createMemo<Row[]>(() => {
     const current = props.currentTab
 
@@ -202,11 +213,13 @@ export function SidebarCustomized(props: {
       const ctx = ctxOf(tab.server)
 
       if (tab.type === "draft") {
+        const entry = projectEntry(ctx?.projects.forDirectory(tab.directory), tab.directory)
+
         return {
           key: tabKey(tab),
           server: tab.server,
-          projectID: ctx?.projects.forDirectory(tab.directory)?.id,
-          project: ctx?.projects.forDirectory(tab.directory),
+          projectID: entry?.key,
+          project: entry?.project,
           open: true,
           active: current === tab,
           parentKey: undefined,
@@ -224,17 +237,19 @@ export function SidebarCustomized(props: {
 
       const directory = session?.location.directory ?? tabs.info[tabKey(tab)]?.directory
 
-      const project = session
+      const found = session
         ? ctx?.projects.forSession(session)
         : directory
           ? ctx?.projects.forDirectory(directory)
           : undefined
 
+      const entry = projectEntry(found, directory)
+
       return {
         key: sessionRowKey(tab.server, tab.sessionId),
         server: tab.server,
-        projectID: project?.id,
-        project,
+        projectID: entry?.key,
+        project: entry?.project,
         open: true,
         active: isActive(tab.server, tab.sessionId),
         parentKey: undefined,
@@ -271,14 +286,14 @@ export function SidebarCustomized(props: {
         const key = sessionRowKey(server, session.id)
 
         if (openKeys.has(key)) return []
-        const project = ctx.projects.forSession(session)
+        const entry = projectEntry(ctx.projects.forSession(session), session.location.directory)
 
         return [
           {
             key,
             server,
-            projectID: project?.id,
-            project,
+            projectID: entry?.key,
+            project: entry?.project,
             open: false,
             active: isActive(server, session.id),
             parentKey: session.parentID ? sessionRowKey(server, session.parentID) : undefined,
@@ -305,14 +320,24 @@ export function SidebarCustomized(props: {
 
   // A project that spans servers takes its name and icon from the current server's copy when there is one.
   const projectLabels = createMemo(() => {
-    const byID = new Map<string, Project>()
+    const byID = new Map<string, ProjectEntry>()
+
+    const set = (key: string, project: ProjectEntry, current: boolean) => {
+      if (!byID.has(key) || current) byID.set(key, project)
+    }
 
     servers.visible.forEach((conn) => {
-      ctxOf(ServerConnection.key(conn))
-        ?.projects.list()
-        .forEach((project) => {
-          if (!byID.has(project.id) || servers.current(conn)) byID.set(project.id, project)
-        })
+      const ctx = ctxOf(ServerConnection.key(conn))
+      const current = servers.current(conn)
+
+      ctx?.projects.list().forEach((project) => set(project.id, project, current))
+      ctx?.projects.entries().forEach((project) => {
+        if (project.directory) set(`${project.id}\0${pathKey(project.directory)}`, project, current)
+      })
+    })
+
+    rows().forEach((row) => {
+      if (row.projectID && row.project) set(row.projectID, row.project, !!row.conn && servers.current(row.conn))
     })
 
     return byID
@@ -322,7 +347,7 @@ export function SidebarCustomized(props: {
     servers.visible.map((conn) => ({ key: ServerConnection.key(conn), label: servers.label(conn) }))
 
   const projectOptions = () =>
-    [...projectLabels().values()].map((project) => ({ id: project.id, label: displayName(project) }))
+    [...projectLabels().entries()].map(([id, project]) => ({ id, label: projectEntryName(project) }))
 
   const showLabel = (row: Row, group: SidebarGroup<Row> | undefined) => {
     if (!view.show.serverLabels || !row.conn) return
@@ -357,9 +382,7 @@ export function SidebarCustomized(props: {
 
   const openSession = (row: Row) => {
     if (!row.conn || !row.session) return
-    actions.openProjectSession(row.conn, row.project?.worktree ?? row.session.location.directory, row.session, {
-      preview: true,
-    })
+    actions.openProjectSession(row.conn, row.session, { preview: true })
   }
 
   // Rows outside a project group carry their project's avatar, as open tabs always do; subagents follow their parent.
@@ -570,7 +593,7 @@ export function SidebarCustomized(props: {
 
       const value = project()
 
-      return value ? displayName(value) : language.t("sidebar.view.other")
+      return value ? projectEntryName(value) : language.t("sidebar.view.other")
     }
 
     // A new session starts in the project on this group's server, or on the current server when it spans several.
@@ -590,7 +613,16 @@ export function SidebarCustomized(props: {
 
       const conn = (server ? connOf(server) : undefined) ?? owners.find(servers.current) ?? owners[0]
 
-      if (conn) actions.openProjectNewSession(conn, copy(conn)?.worktree ?? value.worktree)
+      if (!conn) return
+      const root = copy(conn)?.worktree ?? value.worktree
+
+      const directory = value.directory
+        ? pathKey(root) === pathKey(value.worktree)
+          ? value.directory
+          : joinSubdirectory(root, projectSubdirectory(value.worktree, value.directory))
+        : root
+
+      actions.openProjectNewSession(conn, directory)
     }
 
     return (
