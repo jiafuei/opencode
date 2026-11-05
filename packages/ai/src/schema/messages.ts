@@ -187,6 +187,8 @@ const compactionFields = {
   type: Schema.Literal("compaction"),
   provider: ProviderID,
   id: Schema.optional(Schema.String),
+  /** Provider data replayed with the compaction, such as Anthropic's summary block signature. */
+  native: Schema.optional(NativeMetadata),
 }
 
 /** A provider's opaque context checkpoint. */
